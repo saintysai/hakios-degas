@@ -1,0 +1,76 @@
+{
+  "run": "m2-run-01",
+  "board": "QEMU virt",
+  "firmware": "Ubuntu QEMU_EFI.fd",
+  "device_access": false,
+  "boot_ready": false,
+  "xnu_executed": false,
+  "full_mu_firmware": false,
+  "sources": {
+    "mu": "0da24f6fcfedeb2a7a6fde3657fadae16724cf8e",
+    "mu_lines": [
+      411,
+      412,
+      413,
+      414,
+      415,
+      435,
+      436,
+      457,
+      458,
+      463
+    ],
+    "mu_basecore": "7e2a44a7129856365a8d71eff83de38877b47e66",
+    "headers_verified": 632,
+    "darwin": "e0a081abc507a8856b09576efbfb901dfc7497de",
+    "parser_inputs": {
+      "efi.h": "af6fc891bfb39e950ce582ca99fc10ee596cf30cc37da0431675a981c0b06b13",
+      "src/base.c": "d324ed28d13b2168b03d83c2b6148d1adc866173e9bb7e81885c46773f756fda",
+      "src/xnu.h": "2a48e15ee04464e52ca479662925033a668e0192db6ea876886db149b05226ec",
+      "src/conventions.h": "d8e0957e2a951801dd0ea02745aa0f3838f21df8b8c7c2bb3d144c2d63bd1a87",
+      "src/payload.c": "01382421755688b3a52b22413c197a77ca97adc117c584ffe0fdd7a58a3b3eb1",
+      "src/devicetree.c": "2c63d777064cfaab062cd2696a56430e6687c78910795879011fa51a9cf9ff92",
+      "mkpayload.py": "f5a1aec8de1aed3d6e88f05851279639d5062d3b666fff1a294b0ed48c08d717"
+    }
+  },
+  "build": {
+    "xnup_bytes": 552,
+    "xnup_sha256": "692de04cbeca1e322372298f88ce7226e34afb091ec808b9841bd0d4bf2fe9e2",
+    "apple_tree_bytes": 284,
+    "apple_tree_sha256": "3dc36e4f388e1c139896f8a9b131ae18411364f3fcc8cc9b73f282670ca26da6",
+    "child_sha256": "c098db3db2c350d98f3850946a4a290b7a2ea8bfbe2e2c76ee5691f00cf871aa",
+    "parent_sha256": "bb7a607c6e15f098f38b9365924bd5823ffb7f3422bcfd27bf18bd2538fb3780"
+  },
+  "control": {
+    "decision": "deny_before_cpu",
+    "nodes": [
+      "null-co"
+    ],
+    "markers": []
+  },
+  "ram": {
+    "decision": "allow_qemu_only",
+    "nodes_before": [],
+    "nodes_after": [],
+    "markers": [
+      "M2_MU_READY",
+      "M2_DENY_CRC",
+      "M2_DENY_SHORT",
+      "M2_DENY_ENTRY",
+      "M2_DENY_EXTRA",
+      "M2_DENY_LAYOUT",
+      "M2_XNUP_OK",
+      "M2_MACH_LAYOUT_OK",
+      "M2_TREE_MATCH",
+      "M2_RETURN_OK",
+      "M2_COMPLETE"
+    ]
+  },
+  "inputs": {
+    "tools/m2_lab.py": "a56187aa0006896268ef67466eebf84c2bb93dc778654edfa2b63446cd71950f",
+    "experiments/m2/HakiOsRam.h": "6ae807687386f7f414e21790b514348a024bcb9e6d11623afe1d8ca1f5bc1afe",
+    "experiments/m2/child.c": "60e0f16d7b14c6af9fcfa0640d0d75087897603b9e68673eb7d0ad182d9c8631",
+    "experiments/m2/engine.c": "c31d6af779c01be89c48baf130f6f80755d1029b3c64248c9717c72fd78999b4",
+    "experiments/m2/parent.c": "1ebc318c00433360187a3faec261a43fba361df891cb7ad7993f81bb29642021"
+  }
+}

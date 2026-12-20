@@ -1,0 +1,12 @@
+{
+  "mu-degas-01": {
+    "url": "https://github.com/sigmapro555eshkere/mu-silicium-degas-fork.git",
+    "branch": "degas-linux",
+    "revision": "0da24f6fcfedeb2a7a6fde3657fadae16724cf8e"
+  },
+  "linux-degas-01": {
+    "url": "https://github.com/sigmapro555eshkere/linux-degas.git",
+    "branch": "degas-bringup",
+    "revision": "090c776b7bb6ddcab030b5ac9cd06a2c120601af"
+  }
+}

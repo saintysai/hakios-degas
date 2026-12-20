@@ -1,0 +1,124 @@
+{
+  "run": "m11-run-01",
+  "board": "QEMU virt",
+  "machine": "virt,gic-version=3,accel=tcg",
+  "cpu": "cortex-a76",
+  "ram_mib": 6144,
+  "display": "ramfb",
+  "payload_addr": "0xf0000000",
+  "firmware": "d2d1228a664adbaed2148c2661e30c930af9bf09f03b6d5aa2a8bbc9cb5cab43",
+  "device_access": false,
+  "android_executed": false,
+  "xnu_executed": true,
+  "full_mu_firmware": false,
+  "live_dtb": false,
+  "boot_ready": false,
+  "darwin": "e0a081abc507a8856b09576efbfb901dfc7497de",
+  "darwin_inputs": {
+    "efi.h": "af6fc891bfb39e950ce582ca99fc10ee596cf30cc37da0431675a981c0b06b13",
+    "mkpayload.py": "f5a1aec8de1aed3d6e88f05851279639d5062d3b666fff1a294b0ed48c08d717",
+    "src/xnu.h": "2a48e15ee04464e52ca479662925033a668e0192db6ea876886db149b05226ec",
+    "src/base.c": "d324ed28d13b2168b03d83c2b6148d1adc866173e9bb7e81885c46773f756fda",
+    "src/conventions.h": "d8e0957e2a951801dd0ea02745aa0f3838f21df8b8c7c2bb3d144c2d63bd1a87",
+    "src/console.c": "d41941f89cfa8fc1b8a6e82e95bbe2c88ec958b4fd79ef4d95c9a092f061b57a",
+    "src/payload.c": "01382421755688b3a52b22413c197a77ca97adc117c584ffe0fdd7a58a3b3eb1",
+    "src/devicetree.c": "2c63d777064cfaab062cd2696a56430e6687c78910795879011fa51a9cf9ff92",
+    "src/nvram.c": "1e5f0b7c8dd6225f6b07d81e0c23fb18c6bf489dc8cf1336e9230e79ee7bdc04",
+    "src/unit.c": "63a82c082d0c0a83b2881c3b2fcf3c1f43fe2cba1ca587e8601d103e62d59f18",
+    "src/window.c": "9fd8aafd7a2a890d070a7bb87ae08933011f3a148da42ce0b6794d7be553738b"
+  },
+  "xnu_inputs": {
+    "kernel": {
+      "path": "work/xnu-d27-01/xnu-12377-hakios/BUILD/obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837",
+      "size": 18492552,
+      "sha256": "78bedd7075ac645f505179325e545effc5831b9cd6ce97f58aba551f25947a00"
+    },
+    "ramdisk": {
+      "path": "work/xnu-d27-01/root.img",
+      "size": 4194304,
+      "sha256": "effe8fd739422a1be96c296c8edcd6602d6f262cc0475dce1bf0671688374746"
+    }
+  },
+  "artifacts": {
+    "payload.bin": "8768f191f7fe82844882e3ef8486d67156b89e46673e73c9aa247e4944b2b927",
+    "m11_loader.efi": "3eace6d82ab1d4d65a5300a5bebb582663b53c484b74f7e2292022dcf8478558"
+  },
+  "sources": {
+    "tools/m11_lab.py": "a3280ac800fde73facd3e1fe480a19c087cdeebf558e6e4935467b27c982a2ed",
+    "tools/m11_model.py": "a08b31aae855976c96cc0f6913320acd899a1f64f9e6904ffa8e50bed7a5bf3f",
+    "experiments/m11/handoff.S": "ec029a2ca03f260bde71aa5dfdff812e4c7f8decb8286d73424bc6a8b51a610d",
+    "experiments/m11/m11_loader.c": "46b38a26a77d148afae65422d7b8408a8678480cd473134b4e58774ec3b51795"
+  },
+  "control": {
+    "decision": "denied_before_cpu",
+    "nodes": [
+      "null-co"
+    ],
+    "markers": []
+  },
+  "xnu_boot": {
+    "ram_mib": 6144,
+    "win_size_mib": 2688,
+    "cntfrq": 62500000,
+    "cmdline": "debug=0x8 serial=3 -v cpus=1 rd=md0 console_screen=1",
+    "pre_ebs": {
+      "physBase": "0x48000000",
+      "winSize": "0xa8000000",
+      "entry_pa": "0x4b5824a8",
+      "ba_pa": "0x4ca5c000",
+      "dt_pa": "0x4ca4c000",
+      "dt_len": "0x3140",
+      "pram_pa": "0xeff00000",
+      "fb_base": "0x1bc430000",
+      "fb_width": 800,
+      "fb_height": 600,
+      "v_display": 0
+    },
+    "kernel_release": "12377.121.6",
+    "kernel_version": "Darwin Kernel Version 12377.121.6: Tue Dec 15 14:46:58 UTC 2026; boxd:xnu-12377-hakios/BUILD/obj/DEVELOPMENT_ARM64_BCM2837",
+    "platform": "qemu,virt",
+    "board_name": "qemu-virt",
+    "machine": "QEMU-virt",
+    "ostype": "Darwin",
+    "root_device": "md0",
+    "root_fs": "apfs",
+    "init_program": "/sbin/launchd",
+    "init_pid": 1,
+    "about_memory_mib": 2687,
+    "shell_commands": [
+      "about",
+      "sysctl kern.version kern.osrelease kern.ostype hw.machine hw.board.name",
+      "ps",
+      "df"
+    ],
+    "ps": [
+      {
+        "pid": 1,
+        "ppid": 0,
+        "uid": 0,
+        "name": "launchd"
+      },
+      {
+        "pid": 0,
+        "ppid": 0,
+        "uid": 0,
+        "name": "kernel_task"
+      }
+    ],
+    "frame": {
+      "size": [
+        800,
+        600
+      ],
+      "non_black_pixels": 29667,
+      "sha256": "580f62090a4219ce8b587055795111bbc828dbb3d18b2e70f0d903905187646c"
+    },
+    "diskless_checks": [
+      "prelaunch",
+      "running_shell",
+      "paused_capture"
+    ],
+    "qemu_exit_code": 0,
+    "serial": "7251251144ea53607a9dd2750a2aead6f4bbd49f8865cbf958a600ebf92a8e55"
+  }
+}

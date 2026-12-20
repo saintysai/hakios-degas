@@ -1,0 +1,4 @@
+name = "degas"
+description = "Xiaomi 14T (static inventory only)"
+soc = "mt6897"
+features = []

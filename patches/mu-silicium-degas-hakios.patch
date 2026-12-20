@@ -1,0 +1,712 @@
+diff -ruN a/mu/Platforms/Xiaomi/degasPkg/Drivers/CheckpointDxe/Checkpoint.c b/mu/Platforms/Xiaomi/degasPkg/Drivers/CheckpointDxe/Checkpoint.c
+--- a/mu/Platforms/Xiaomi/degasPkg/Drivers/CheckpointDxe/Checkpoint.c	2026-12-15 15:31:08.000000000 +0000
++++ b/mu/Platforms/Xiaomi/degasPkg/Drivers/CheckpointDxe/Checkpoint.c	2026-12-15 15:58:26.000000000 +0000
+@@ -223,6 +223,7 @@
+ #include "GceFrameGuard.h"
+ #include "GceWindows.h"
+ #include "WindowsBoot.h"
++#include "HakiOsBoot.h"
+ // Bounded transport diagnostic; no block writes.
+ STATIC VOID UfsEnableTest(EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop,BOOLEAN SpeedOnly){
+  UINT32 Xo, Hce=0, Hcs=0; UINTN N; BOOLEAN Ready=FALSE,Stopped=FALSE,ReadOk=FALSE,LinkOk=FALSE,NopOk=FALSE,DescOk=FALSE,CapacityOk=FALSE,HsOk=FALSE,BlocksOk=FALSE,PartitionsOk=FALSE;
+@@ -341,6 +342,9 @@
+  }
+  if(EFI_ERROR(S))return S;
+  S=DrawMiLogo(Gop);if(EFI_ERROR(S))return S;
++#if defined(DEGAS_HAKIOS_AUTOBOOT) && DEGAS_HAKIOS_AUTOBOOT
++ return HakiOsBoot(Gop);
++#endif
+  MainlineDumpKernelLog();
+  ApJournalCanaryCheck(Gop);
+  ButtonTest(Gop);
+diff -ruN a/mu/Platforms/Xiaomi/degasPkg/Drivers/CheckpointDxe/HakiOsBoot.h b/mu/Platforms/Xiaomi/degasPkg/Drivers/CheckpointDxe/HakiOsBoot.h
+--- a/mu/Platforms/Xiaomi/degasPkg/Drivers/CheckpointDxe/HakiOsBoot.h	1970-01-01 00:00:00.000000000 +0000
++++ b/mu/Platforms/Xiaomi/degasPkg/Drivers/CheckpointDxe/HakiOsBoot.h	2026-12-19 10:23:55.628855178 +0000
+@@ -0,0 +1,569 @@
++#ifndef DEGAS_HAKIOS_BOOT_H_
++#define DEGAS_HAKIOS_BOOT_H_
++
++#define HAKIOS_HEADER_PA    0x44600000ULL
++#define HAKIOS_EFI_OFFSET   0x00001000ULL
++#define HAKIOS_EFI_PA       (HAKIOS_HEADER_PA + HAKIOS_EFI_OFFSET)
++#define HAKIOS_WINDOW_SIZE  0x02400000ULL
++#define HAKIOS_MAX_EFI_SIZE (HAKIOS_WINDOW_SIZE - HAKIOS_EFI_OFFSET)
++#define HAKIOS_MAGIC_LE     0x34424B48U
++
++typedef struct {
++  UINT32 Magic;
++  UINT32 EfiSize;
++  UINT32 Crc32;
++  UINT32 EfiOffset;
++} HAKIOS_BOOT_HEADER;
++
++STATIC DEGAS_DISPLAY_REFRESH_PROTOCOL *mHakiDisplayRefresh;
++STATIC BOOLEAN mHakiEbsEntered;
++
++#ifndef DEGAS_HAKIOS_UFS_PREPARE
++#if defined(DEGAS_HAKIOS_UFS_HANDOFF)
++#define DEGAS_HAKIOS_UFS_PREPARE DEGAS_HAKIOS_UFS_HANDOFF
++#else
++#define DEGAS_HAKIOS_UFS_PREPARE 1
++#endif
++#endif
++
++STATIC BOOLEAN mHakiUfsPrepared;
++STATIC BOOLEAN mHakiUfsBioInstalled;
++STATIC UINT32 mHakiUfsSavedXo;
++
++STATIC VOID HakiOsUfsTeardown(VOID) {
++  UINTN N;
++  BOOLEAN Stopped = FALSE;
++  if (!mHakiUfsPrepared) {
++    return;
++  }
++  MmioWrite32(0x112b0060, 0);
++  for (N = 0; N < 1000; N++) {
++    if ((MmioRead32(0x112b0060) & 1) == 0) {
++      break;
++    }
++    MicroSecondDelay(100);
++  }
++  MmioWrite32(0x112b0034, 0);
++  for (N = 0; N < 1000; N++) {
++    if ((MmioRead32(0x112b0034) & 1) == 0) {
++      Stopped = TRUE;
++      break;
++    }
++    MicroSecondDelay(100);
++  }
++  if (Stopped) {
++    MmioWrite32(0x112b0050, 0);
++    MmioWrite32(0x112b0054, 0);
++    MmioWrite32(0x112b0140, mHakiUfsSavedXo);
++  }
++  if (mHakiUfsBioInstalled) {
++    gBS->UninstallMultipleProtocolInterfaces(mUfsHandle,
++      &gEfiBlockIoProtocolGuid, &mUfsBio,
++      &gEfiDevicePathProtocolGuid, &mUfsPath, NULL);
++    mHakiUfsBioInstalled = FALSE;
++  }
++  mHakiUfsPrepared = FALSE;
++  mUfsActive = FALSE;
++  DEBUG((DEBUG_ERROR, "DEGAS HAKIOS UFS teardown stopped=%u xo=%08x\n",
++         Stopped, MmioRead32(0x112b0140)));
++}
++
++/*
++ * Device-agnostic fDeviceInit + LUN 2 READ CAPACITY(16) (works on 256 GB and 512 GB degas).
++ * Avoids UfsCapacityProbe() hardcoding Last == 0x03d95fff.
++ */
++STATIC BOOLEAN HakiOsUfsInitAndCapacity(UINT64 *OutLastLba) {
++  UINT8 V = 1, Q[32] = {0};
++  UINTN I;
++  UINT64 Last = 0;
++  UINT32 Block = 0;
++  volatile UINT8 *R = (volatile UINT8 *)(UINTN)0x44471080;
++  volatile UINT8 *D = (volatile UINT8 *)(UINTN)0x44472000;
++
++  if (!UfsInitFlag(6, 0x60, &V)) {
++    return FALSE;
++  }
++  for (I = 0; I < 20; I++) {
++    if (!UfsInitFlag(5, (UINT8)(0x61 + I), &V)) {
++      return FALSE;
++    }
++    if (V == 0) {
++      break;
++    }
++    MicroSecondDelay(10000);
++  }
++  if (V != 0) {
++    DEBUG((DEBUG_ERROR, "DEGAS HAKIOS UFS fDeviceInit not cleared\n"));
++    return FALSE;
++  }
++
++  Q[0] = 1; Q[1] = 0x40; Q[2] = 2; Q[15] = 32;
++  Q[16] = 0x9e; Q[17] = 0x10; Q[29] = 32;
++  for (I = 0; I < 3; I++) {
++    UINT32 SenseLen, DataLen, Residual;
++    UINT8 Key = 0xff;
++    Q[3] = (UINT8)(0x80 + I);
++    if (!UfsProbePacket(Q, 32)) {
++      return FALSE;
++    }
++    if (R[0] != 0x21 || R[2] != 2 || R[3] != Q[3] || R[6] > 1 || R[8] != 0) {
++      return FALSE;
++    }
++    Residual = ((UINT32)R[12] << 24) | ((UINT32)R[13] << 16) | ((UINT32)R[14] << 8) | R[15];
++    if (R[7] == 0) {
++      if (R[6] != 0 || (R[1] & 0x60) != 0 || Residual != 0) {
++        return FALSE;
++      }
++      break;
++    }
++    if ((R[1] & 0x40) != 0 || Residual > 32) {
++      return FALSE;
++    }
++    SenseLen = ((UINT32)R[32] << 8) | R[33];
++    DataLen  = ((UINT32)R[10] << 8) | R[11];
++    if (R[7] != 2 || SenseLen < 3 || SenseLen > 18 || DataLen != SenseLen + 2) {
++      return FALSE;
++    }
++    if ((R[34] & 0x7f) == 0x70 || (R[34] & 0x7f) == 0x71) Key = R[36] & 0x0f;
++    if ((R[34] & 0x7f) == 0x72 || (R[34] & 0x7f) == 0x73) Key = R[35] & 0x0f;
++    if (Key != 6) {
++      return FALSE;
++    }
++  }
++  if (I == 3 || R[10] != 0 || R[11] != 0) {
++    return FALSE;
++  }
++  for (I = 0; I < 8; I++) {
++    Last = (Last << 8) | D[I];
++  }
++  Block = ((UINT32)D[8] << 24) | ((UINT32)D[9] << 16) | ((UINT32)D[10] << 8) | D[11];
++  DEBUG((DEBUG_ERROR, "DEGAS HAKIOS UFS LUN2 last=%Lx block=%u\n", Last, Block));
++  if (Block != 4096 || Last < 8) {
++    return FALSE;
++  }
++  if (OutLastLba) {
++    *OutLastLba = Last;
++  }
++  return TRUE;
++}
++
++/*
++ * Verify HS link integrity by reading GPT primary header (LBA 1) on LUN 2 and
++ * validating signature + IEEE CRC32 (works on any partition table without UfsReadExpected).
++ */
++STATIC BOOLEAN HakiOsUfsVerifyGptHeader(VOID) {
++  CONST UINT8 Sig[8] = { 'E', 'F', 'I', ' ', 'P', 'A', 'R', 'T' };
++  UINT8 Q[32] = {0};
++  UINT32 HSize, Stored, Calc;
++  UINTN I;
++  volatile UINT8 *R = (volatile UINT8 *)(UINTN)0x44471080;
++  volatile UINT8 *D = (volatile UINT8 *)(UINTN)0x44472000;
++
++  Q[0] = 1; Q[1] = 0x40; Q[2] = 2; Q[3] = 0xa1;
++  Q[14] = 0x10; Q[16] = 0x28; Q[21] = 1; Q[24] = 1;
++  if (!UfsProbePacket(Q, 4096)) {
++    return FALSE;
++  }
++  if (R[0] != 0x21 || R[2] != 2 || R[3] != Q[3] || R[6] != 0 || R[7] != 0 || R[8] != 0 ||
++      R[10] != 0 || R[11] != 0 || (R[1] & 0x60) != 0 ||
++      R[12] != 0 || R[13] != 0 || R[14] != 0 || R[15] != 0) {
++    return FALSE;
++  }
++  for (I = 0; I < 8; I++) {
++    if (D[I] != Sig[I]) {
++      return FALSE;
++    }
++  }
++  HSize  = UfsLe32(D + 12);
++  Stored = UfsLe32(D + 16);
++  if (HSize < 92 || HSize > 4096) {
++    return FALSE;
++  }
++  for (I = 16; I < 20; I++) {
++    D[I] = 0;
++  }
++  Calc = UfsCrc32(D, HSize);
++  for (I = 0; I < 4; I++) {
++    D[16 + I] = (UINT8)(Stored >> (8 * I));
++  }
++  DEBUG((DEBUG_ERROR, "DEGAS HAKIOS UFS GPT hdr bytes=%u stored=%08x calc=%08x\n",
++         HSize, Stored, Calc));
++  return Calc == Stored;
++}
++
++/*
++ * Bring up MT6897 UFSHCI 4.0 strictly READ-ONLY before launching degas_xnu_loader:
++ * HCE=1, UniPro HS Gear, fDeviceInit cleared, LUN 2 capacity & GPT CRC verified,
++ * leaving HBA live and idle (IE=0, UTRLDBR=0, UTRLRSR=0, UTRLBA=0x44470000) for XNU mtk_ufs.
++ */
++STATIC BOOLEAN HakiOsUfsPrepare(VOID) {
++  UINT32 Xo, Hce = 0, Hcs = 0;
++  UINT64 LastLba = 0;
++  UINTN N;
++  BOOLEAN Ready = FALSE;
++
++  mHakiUfsPrepared = FALSE;
++  if (MmioRead32(0x112b0008) != 0x400 || MmioRead32(0x112b2240) != 0x01440000 ||
++      (MmioRead32(0x112b0144) & 3) != 3 || MmioRead32(0x112b0034) != 0 ||
++      MmioRead32(0x112b0024) != 0 || MmioRead32(0x112b0058) != 0 ||
++      MmioRead32(0x112b0060) != 0 || MmioRead32(0x112b0078) != 0 ||
++      MmioRead32(0x112b0080) != 0) {
++    DEBUG((DEBUG_ERROR, "DEGAS HAKIOS UFS precondition failed ver=%08x hce=%08x hcs=%08x\n",
++           MmioRead32(0x112b0008), MmioRead32(0x112b0034), MmioRead32(0x112b0030)));
++    return FALSE;
++  }
++
++  MmioWrite32(0x1c00a008, 0x1971);
++  if (!UfsDeviceReset()) {
++    DEBUG((DEBUG_ERROR, "DEGAS HAKIOS UFS device reset failed\n"));
++    return FALSE;
++  }
++
++  Xo = MmioRead32(0x112b0140);
++  mHakiUfsSavedXo = Xo;
++  MmioWrite32(0x112b0140, Xo | 0x80);
++  if (MmioRead32(0x112b0140) != (Xo | 0x80)) {
++    DEBUG((DEBUG_ERROR, "DEGAS HAKIOS UFS XO clock readback failed\n"));
++    return FALSE;
++  }
++
++  MmioWrite32(0x112b0034, 1);
++  MicroSecondDelay(600);
++  for (N = 0; N < 1000; N++) {
++    Hce = MmioRead32(0x112b0034);
++    Hcs = MmioRead32(0x112b0030);
++    if ((Hce & 1) && (Hcs & 8)) {
++      Ready = TRUE;
++      break;
++    }
++    MicroSecondDelay(100);
++  }
++  if (!Ready) {
++    DEBUG((DEBUG_ERROR, "DEGAS HAKIOS UFS HCE timeout hce=%08x hcs=%08x\n", Hce, Hcs));
++    mHakiUfsPrepared = TRUE;
++    HakiOsUfsTeardown();
++    return FALSE;
++  }
++
++  mHakiUfsPrepared = TRUE;
++  MmioWrite32(0x1c00a008, 0x1971);
++  if (!UfsReadAttributes() || !UfsLinkAttempts() || !UfsNopTest() ||
++      !UfsDeviceDescriptor() || !HakiOsUfsInitAndCapacity(&LastLba) ||
++      !UfsHighSpeed() || !HakiOsUfsVerifyGptHeader()) {
++    DEBUG((DEBUG_ERROR, "DEGAS HAKIOS UFS bringup step failed; tearing down HBA\n"));
++    HakiOsUfsTeardown();
++    return FALSE;
++  }
++
++  /* Confirm handoff invariants for XNU mtk_ufs.c: live link, idle queues, IE=0. */
++  MmioWrite32(0x112b0060, 0);
++  MmioWrite32(0x112b0024, 0);
++  if (MmioRead32(0x112b0008) != 0x400 || (MmioRead32(0x112b0034) & 1) == 0 ||
++      (MmioRead32(0x112b0030) & 0xf) != 0xf || MmioRead32(0x112b0024) != 0 ||
++      MmioRead32(0x112b0050) != 0x44470000 || MmioRead32(0x112b0054) != 0 ||
++      MmioRead32(0x112b0058) != 0 || MmioRead32(0x112b0060) != 0 ||
++      MmioRead32(0x112b0078) != 0 || MmioRead32(0x112b0080) != 0) {
++    DEBUG((DEBUG_ERROR, "DEGAS HAKIOS UFS handoff invariant check failed\n"));
++    HakiOsUfsTeardown();
++    return FALSE;
++  }
++
++  ZeroMem(&mUfsMedia, sizeof(mUfsMedia));
++  mUfsMedia.MediaId = 2;
++  mUfsMedia.MediaPresent = TRUE;
++  mUfsMedia.ReadOnly = TRUE;
++  mUfsMedia.BlockSize = 4096;
++  mUfsMedia.IoAlign = 1;
++  mUfsMedia.LastBlock = LastLba;
++  mUfsBio.Revision = EFI_BLOCK_IO_PROTOCOL_REVISION;
++  mUfsBio.Media = &mUfsMedia;
++  mUfsBio.Reset = UfsBioReset;
++  mUfsBio.ReadBlocks = UfsBioRead;
++  mUfsBio.WriteBlocks = UfsBioWrite;
++  mUfsBio.FlushBlocks = UfsBioFlush;
++  mUfsReads = 0;
++  mUfsWriteAttempts = 0;
++  mUfsActive = TRUE;
++  if (!mHakiUfsBioInstalled) {
++    EFI_STATUS BioStatus = gBS->InstallMultipleProtocolInterfaces(
++        &mUfsHandle,
++        &gEfiBlockIoProtocolGuid, &mUfsBio,
++        &gEfiDevicePathProtocolGuid, &mUfsPath,
++        NULL);
++    if (!EFI_ERROR(BioStatus)) {
++      mHakiUfsBioInstalled = TRUE;
++    }
++    DEBUG((DEBUG_ERROR, "DEGAS HAKIOS UFS BLOCKIO install=%r last=%Lx readonly=1\n", BioStatus, LastLba));
++  }
++  DEBUG((DEBUG_ERROR, "DEGAS HAKIOS UFS READY hcs=%08x utrlba=%08x last=%Lx STRICT READ-ONLY HANDOFF\n",
++         MmioRead32(0x112b0030), MmioRead32(0x112b0050), LastLba));
++  return TRUE;
++}
++
++STATIC VOID HakiConsolePrint(CONST CHAR16 *WideText) {
++  if (gST && gST->ConOut && WideText) {
++    gST->ConOut->OutputString(gST->ConOut, (CHAR16 *)WideText);
++  }
++}
++
++STATIC VOID HakiWatchdogArm30s(VOID) {
++  UINT32 Mode = MmioRead32(0x1c00a000);
++  MmioWrite32(0x1c00a004, (30u << 11) | 8u);
++  MmioWrite32(0x1c00a000, 0x22000000u | ((Mode & 0x00ffffffu) & ~0x48u) | 1u);
++  MmioWrite32(0x1c00a008, 0x1971);
++  MemoryFence();
++  DEBUG((DEBUG_ERROR, "DEGAS HAKIOS PRE-EBS WDT ARMED seconds=30 mode=%08x length=%08x\n",
++         MmioRead32(0x1c00a000), MmioRead32(0x1c00a004)));
++}
++
++STATIC VOID EFIAPI HakiOsFeed(EFI_EVENT Event, VOID *Context) {
++  (VOID)Event;
++  (VOID)Context;
++  if (!mHakiEbsEntered) {
++    BootWatchdogFeed();
++  }
++}
++
++STATIC VOID EFIAPI HakiOsBeforeExit(EFI_EVENT Event, VOID *Context) {
++  (VOID)Event;
++  (VOID)Context;
++  SerialPortWrite((UINT8 *)"DEGAS HAKIOS BEFORE EXIT BOOT SERVICES\n",
++                  sizeof("DEGAS HAKIOS BEFORE EXIT BOOT SERVICES\n") - 1);
++}
++
++STATIC VOID EFIAPI HakiOsExitFailed(EFI_EVENT Event, VOID *Context) {
++  (VOID)Event;
++  (VOID)Context;
++  GceWindowsStop();
++  SerialPortWrite((UINT8 *)"DEGAS HAKIOS EXIT BOOT SERVICES FAILED\n",
++                  sizeof("DEGAS HAKIOS EXIT BOOT SERVICES FAILED\n") - 1);
++}
++
++STATIC VOID EFIAPI HakiOsExitBoot(EFI_EVENT Event, VOID *Context) {
++  EFI_STATUS DisplayStatus = EFI_UNSUPPORTED;
++  UINT32 GceStatus = 56;
++  (VOID)Event;
++  (VOID)Context;
++  if (mHakiEbsEntered) {
++    return;
++  }
++  mHakiEbsEntered = TRUE;
++  SerialPortWrite((UINT8 *)"DEGAS HAKIOS EXIT BOOT SERVICES\n",
++                  sizeof("DEGAS HAKIOS EXIT BOOT SERVICES\n") - 1);
++  DegasOsHandoff();
++  if (mHakiDisplayRefresh && mHakiDisplayRefresh->Flush) {
++    DisplayStatus = mHakiDisplayRefresh->Flush(mHakiDisplayRefresh);
++  }
++  if (!EFI_ERROR(DisplayStatus) && mHakiDisplayRefresh && mHakiDisplayRefresh->LockCpuRefresh) {
++    DisplayStatus = mHakiDisplayRefresh->LockCpuRefresh(mHakiDisplayRefresh);
++    if (!EFI_ERROR(DisplayStatus)) {
++      GceStatus = GceWindowsStart();
++    }
++  }
++  DEBUG((DEBUG_ERROR, "DEGAS HAKIOS FINAL FRAME flush_lock=%r gce=%u autonomous=%u\n",
++         DisplayStatus, GceStatus, mWindowsGceActive));
++}
++
++STATIC EFI_STATUS HakiOsBoot(EFI_GRAPHICS_OUTPUT_PROTOCOL *Gop) {
++  EFI_GUID DisplayRefreshGuid = DEGAS_DISPLAY_REFRESH_PROTOCOL_GUID;
++  EFI_EVENT Feed = NULL, ExitEvent = NULL, BeforeExit = NULL, ExitFailed = NULL;
++  EFI_HANDLE LoaderHandle = NULL;
++  EFI_LOADED_IMAGE_PROTOCOL *Loaded = NULL;
++  EFI_STATUS S = EFI_SUCCESS;
++  EFI_STATUS Cleanup;
++  UINT32 Stage = 0;
++  UINT32 Magic, EfiSize, ExpectedCrc, EfiOffset, CalcCrc = 0;
++  UINT32 GceStatus = 56;
++  CHAR16 Line[160];
++  struct {
++    MEMMAP_DEVICE_PATH Memory;
++    EFI_DEVICE_PATH_PROTOCOL End;
++  } Path;
++
++  (VOID)Gop;
++  mHakiEbsEntered = FALSE;
++  mHakiDisplayRefresh = NULL;
++  mBootBudgetStart = GetPerformanceCounter();
++  mBootBudgetActive = TRUE;
++  HakiWatchdogArm30s();
++
++  SerialPortWrite((UINT8 *)"DEGAS HAKIOS BOOT BEGIN\n", sizeof("DEGAS HAKIOS BOOT BEGIN\n") - 1);
++
++  Stage = 1;
++  S = WindowsConsole();
++  if (EFI_ERROR(S) || gST == NULL || gST->ConOut == NULL) {
++    if (!EFI_ERROR(S)) {
++      S = EFI_NOT_READY;
++    }
++    DEBUG((DEBUG_ERROR, "DEGAS HAKIOS console init failed=%r\n", S));
++    goto Done;
++  }
++  gST->ConOut->SetAttribute(gST->ConOut, EFI_WHITE | EFI_BACKGROUND_BLACK);
++  gST->ConOut->ClearScreen(gST->ConOut);
++  gST->ConOut->SetCursorPosition(gST->ConOut, 2, 4);
++  HakiConsolePrint(L"HakiOS-degas (MT6897) Mu-Silicium UEFI\r\n");
++  HakiConsolePrint(L"========================================\r\n");
++#if defined(DEGAS_DIAGNOSTIC_EBS_WATCHDOG) && DEGAS_DIAGNOSTIC_EBS_WATCHDOG
++  HakiConsolePrint(L"EBS Watchdog: 30s diagnostic reset (ramoops preserved)\r\n");
++#else
++  HakiConsolePrint(L"EBS Watchdog: disabled\r\n");
++#endif
++  HakiConsolePrint(L"HakiOS UEFI v0.8.0 (degas) - Hold Vol- for UEFI ADB, autobooting in 2s...\r\n");
++  for (UINTN Tick = 0; Tick < 20; Tick++) {
++    MmioWrite32(0x1c00a008, 0x1971);
++    MicroSecondDelay(100000);
++  }
++
++  Stage = 2;
++  S = gBS->LocateProtocol(&DisplayRefreshGuid, NULL, (VOID **)&mHakiDisplayRefresh);
++  if (EFI_ERROR(S) || !mHakiDisplayRefresh || !mHakiDisplayRefresh->Flush || !mHakiDisplayRefresh->LockCpuRefresh) {
++    mHakiDisplayRefresh = NULL;
++    if (!EFI_ERROR(S)) {
++      S = EFI_UNSUPPORTED;
++    }
++    DEBUG((DEBUG_ERROR, "DEGAS HAKIOS display refresh protocol=%r\n", S));
++    HakiConsolePrint(L"HakiOS: FAIL display refresh protocol unavailable\r\n");
++    goto Done;
++  }
++  DEBUG((DEBUG_ERROR, "DEGAS HAKIOS display refresh protocol OK\n"));
++
++  Stage = 3;
++  Magic       = ReadUnaligned32((CONST UINT32 *)(UINTN)(HAKIOS_HEADER_PA + 0));
++  EfiSize     = ReadUnaligned32((CONST UINT32 *)(UINTN)(HAKIOS_HEADER_PA + 4));
++  ExpectedCrc = ReadUnaligned32((CONST UINT32 *)(UINTN)(HAKIOS_HEADER_PA + 8));
++  EfiOffset   = ReadUnaligned32((CONST UINT32 *)(UINTN)(HAKIOS_HEADER_PA + 12));
++  DEBUG((DEBUG_ERROR, "DEGAS HAKIOS HKB4 magic=%08x size=%u crc=%08x off=%x\n",
++         Magic, EfiSize, ExpectedCrc, EfiOffset));
++  if (Magic != HAKIOS_MAGIC_LE || EfiOffset != (UINT32)HAKIOS_EFI_OFFSET ||
++      EfiSize < 0x400U || EfiSize > (UINT32)HAKIOS_MAX_EFI_SIZE) {
++    S = EFI_COMPROMISED_DATA;
++    HakiConsolePrint(L"HakiOS: FAIL invalid HKB4 header at 0x44600000\r\n");
++    goto Done;
++  }
++  if (ReadUnaligned16((CONST UINT16 *)(UINTN)HAKIOS_EFI_PA) != 0x5a4dU) {
++    S = EFI_COMPROMISED_DATA;
++    HakiConsolePrint(L"HakiOS: FAIL missing MZ signature at 0x44601000\r\n");
++    goto Done;
++  }
++  MmioWrite32(0x1c00a008, 0x1971);
++  S = gBS->CalculateCrc32((VOID *)(UINTN)HAKIOS_EFI_PA, (UINTN)EfiSize, &CalcCrc);
++  if (EFI_ERROR(S) || CalcCrc != ExpectedCrc) {
++    DEBUG((DEBUG_ERROR, "DEGAS HAKIOS CRC mismatch calc=%08x expected=%08x status=%r\n",
++           CalcCrc, ExpectedCrc, S));
++    if (!EFI_ERROR(S)) {
++      S = EFI_CRC_ERROR;
++    }
++    HakiConsolePrint(L"HakiOS: FAIL payload CRC32 mismatch\r\n");
++    goto Done;
++  }
++  UnicodeSPrint(Line, sizeof(Line), L"HakiOS: HKB4 OK size=%u crc=0x%08x\r\n", EfiSize, CalcCrc);
++  HakiConsolePrint(Line);
++  DEBUG((DEBUG_ERROR, "DEGAS HAKIOS HKB4 verified size=%u crc=%08x\n", EfiSize, CalcCrc));
++
++  Stage = 4;
++  HakiConsolePrint(L"HakiOS: Preparing GCE autonomous display refresh...\r\n");
++  MmioWrite32(0x1c00a008, 0x1971);
++  GceStatus = GceWindowsPrepare();
++  DEBUG((DEBUG_ERROR, "DEGAS HAKIOS GCE PREPARE result=%u ready=%u\n", GceStatus, mWindowsGceReady));
++  if (GceStatus == 0) {
++    SerialPortWrite((UINT8 *)"HakiOS: GCE prepared, launching degas_xnu_loader_embedded.efi...\n",
++                    sizeof("HakiOS: GCE prepared, launching degas_xnu_loader_embedded.efi...\n") - 1);
++    HakiConsolePrint(L"HakiOS: GCE prepared, launching degas_xnu_loader_embedded.efi...\r\n");
++  } else {
++    UnicodeSPrint(Line, sizeof(Line),
++                  L"HakiOS: GCE prepare rc=%u (continuing without autonomous refresh)\r\n", GceStatus);
++    HakiConsolePrint(Line);
++  }
++
++#if DEGAS_HAKIOS_UFS_PREPARE
++  HakiConsolePrint(L"HakiOS: Preparing MT6897 UFS 4.0 (strictly read-only)...\r\n");
++  MmioWrite32(0x1c00a008, 0x1971);
++  if (HakiOsUfsPrepare()) {
++    HakiConsolePrint(L"HakiOS: UFS 4.0 live link ready (LUN 2 read-only, DMA 0x44470000)\r\n");
++  } else {
++    HakiConsolePrint(L"HakiOS: UFS prepare skipped/failed (continuing boot without UFS)\r\n");
++  }
++#endif
++
++  Stage = 5;
++  S = gBS->CreateEvent(EVT_TIMER | EVT_NOTIFY_SIGNAL, TPL_CALLBACK, HakiOsFeed, NULL, &Feed);
++  if (EFI_ERROR(S)) goto Done;
++  S = gBS->SetTimer(Feed, TimerPeriodic, 10000000);
++  if (EFI_ERROR(S)) goto Done;
++  S = gBS->CreateEventEx(EVT_NOTIFY_SIGNAL, TPL_NOTIFY, HakiOsExitBoot, NULL,
++                         &gEfiEventExitBootServicesGuid, &ExitEvent);
++  if (EFI_ERROR(S)) goto Done;
++  S = gBS->CreateEventEx(EVT_NOTIFY_SIGNAL, TPL_NOTIFY, HakiOsBeforeExit, NULL,
++                         &gEfiEventBeforeExitBootServicesGuid, &BeforeExit);
++  if (EFI_ERROR(S)) goto Done;
++  S = gBS->CreateEventEx(EVT_NOTIFY_SIGNAL, TPL_NOTIFY, HakiOsExitFailed, NULL,
++                         &gEventExitBootServicesFailedGuid, &ExitFailed);
++  if (EFI_ERROR(S)) goto Done;
++
++  Stage = 6;
++  Path.Memory.Header.Type      = HARDWARE_DEVICE_PATH;
++  Path.Memory.Header.SubType   = HW_MEMMAP_DP;
++  Path.Memory.Header.Length[0] = (UINT8)(sizeof(MEMMAP_DEVICE_PATH) & 0xffU);
++  Path.Memory.Header.Length[1] = (UINT8)((sizeof(MEMMAP_DEVICE_PATH) >> 8) & 0xffU);
++  Path.Memory.MemoryType       = EfiBootServicesData;
++  Path.Memory.StartingAddress  = HAKIOS_EFI_PA;
++  Path.Memory.EndingAddress    = HAKIOS_EFI_PA + (UINT64)EfiSize - 1ULL;
++  Path.End.Type                = END_DEVICE_PATH_TYPE;
++  Path.End.SubType             = END_ENTIRE_DEVICE_PATH_SUBTYPE;
++  Path.End.Length[0]           = (UINT8)(sizeof(EFI_DEVICE_PATH_PROTOCOL) & 0xffU);
++  Path.End.Length[1]           = (UINT8)((sizeof(EFI_DEVICE_PATH_PROTOCOL) >> 8) & 0xffU);
++
++  MmioWrite32(0x1c00a008, 0x1971);
++  S = gBS->LoadImage(FALSE, mCheckpointImage, (EFI_DEVICE_PATH_PROTOCOL *)&Path,
++                     (VOID *)(UINTN)HAKIOS_EFI_PA, (UINTN)EfiSize, &LoaderHandle);
++  DEBUG((DEBUG_ERROR, "DEGAS HAKIOS LoadImage status=%r handle=%p\n", S, LoaderHandle));
++  if (EFI_ERROR(S)) {
++    UnicodeSPrint(Line, sizeof(Line), L"HakiOS: FAIL LoadImage status=0x%lx\r\n", (UINT64)S);
++    HakiConsolePrint(Line);
++    goto Done;
++  }
++
++  Stage = 7;
++  if (!EFI_ERROR(gBS->HandleProtocol(LoaderHandle, &gEfiLoadedImageProtocolGuid, (VOID **)&Loaded)) && Loaded) {
++    DEBUG((DEBUG_ERROR, "DEGAS HAKIOS START IMAGE base=%p bytes=%Lu\n",
++           Loaded->ImageBase, (UINT64)Loaded->ImageSize));
++    UnicodeSPrint(Line, sizeof(Line), L"HakiOS: Loaded @ 0x%lx (%Lu B), starting XNU loader...\r\n",
++                  (UINT64)(UINTN)Loaded->ImageBase, (UINT64)Loaded->ImageSize);
++    HakiConsolePrint(Line);
++  }
++
++  MmioWrite32(0x1c00a008, 0x1971);
++  S = gBS->StartImage(LoaderHandle, NULL, NULL);
++  if (!EFI_ERROR(S)) {
++    S = EFI_ABORTED;
++  }
++
++Done:
++  if (mHakiEbsEntered) {
++    GceWindowsStop();
++    DEBUG((DEBUG_ERROR, "DEGAS HAKIOS RETURNED AFTER EBS RESET ONLY status=%r\n", S));
++    CpuDeadLoop();
++  }
++  DEBUG((DEBUG_ERROR, "DEGAS HAKIOS return stage=%u status=%r\n", Stage, S));
++  if (gST && gST->ConOut) {
++    UnicodeSPrint(Line, sizeof(Line), L"HakiOS: ABORT stage=%u status=0x%lx (auto-resetting)\r\n",
++                  Stage, (UINT64)S);
++    HakiConsolePrint(Line);
++  }
++  if (LoaderHandle) {
++    Cleanup = gBS->UnloadImage(LoaderHandle);
++    DEBUG((DEBUG_ERROR, "DEGAS HAKIOS UnloadImage=%r\n", Cleanup));
++  }
++  if (ExitEvent)  gBS->CloseEvent(ExitEvent);
++  if (BeforeExit) gBS->CloseEvent(BeforeExit);
++  if (ExitFailed) gBS->CloseEvent(ExitFailed);
++  if (Feed)       gBS->CloseEvent(Feed);
++  HakiOsUfsTeardown();
++  for (UINTN Tick = 0; Tick < 50; Tick++) {
++    MmioWrite32(0x1c00a008, 0x1971);
++    MicroSecondDelay(100000);
++  }
++  return S;
++}
++
++#endif
+diff -ruN a/mu/Platforms/Xiaomi/degasPkg/Drivers/CheckpointDxe/OsHandoff.h b/mu/Platforms/Xiaomi/degasPkg/Drivers/CheckpointDxe/OsHandoff.h
+--- a/mu/Platforms/Xiaomi/degasPkg/Drivers/CheckpointDxe/OsHandoff.h	2026-12-15 15:31:08.000000000 +0000
++++ b/mu/Platforms/Xiaomi/degasPkg/Drivers/CheckpointDxe/OsHandoff.h	2026-12-15 16:38:14.000000000 +0000
+@@ -3,29 +3,34 @@
+ // Timer/GIC shutdown remains owned by the shared Arm TimerDxe/ArmGicDxe.
+ STATIC BOOLEAN mOsHandoffDone;
+ STATIC VOID DegasOsHandoff(VOID){
+- UINT32 Mode,Tr,Tm;UINTN I;
++ UINT32 Mode,Tr=0,Tm=0,Hce=0;UINTN I;BOOLEAN UfsWasActive;
+  if(mOsHandoffDone)return;
+- mOsHandoffDone=TRUE;mUfsActive=FALSE;
+- Tr=MmioRead32(0x112b0058);Tm=MmioRead32(0x112b0078);
+- // All boot reads are synchronous; no allocations or Boot Services here.
+- MmioWrite32(0x112b0024,0); // UFS interrupt enable
+- MmioWrite32(0x112b0060,0); // UTRL run/stop
+- MmioWrite32(0x112b0080,0); // UTMRL run/stop
+- // Windows MT6897 read-only miniport takes over the initialized PHY/link.
+- // Keep HCE only when no command is outstanding and both lists are stopped.
+- // Remove firmware descriptor addresses before the new OS allocates its own.
+- for(I=0;I<1000;I++){
+-  if(!(MmioRead32(0x112b0060)&1) && !(MmioRead32(0x112b0080)&1))break;
+-  MicroSecondDelay(1);
+- }
+- if(Tr || Tm || I==1000 || (MmioRead32(0x112b0030)&15)!=15){
+-  MmioWrite32(0x112b0034,0);
+-  DEBUG((DEBUG_ERROR,"DEGAS UFS OS HANDOFF rejected pending DMA or stopped link\n"));
++ mOsHandoffDone=TRUE;UfsWasActive=mUfsActive;mUfsActive=FALSE;
++ if(UfsWasActive){
++  Tr=MmioRead32(0x112b0058);Tm=MmioRead32(0x112b0078);
++  // All boot reads are synchronous; no allocations or Boot Services here.
++  MmioWrite32(0x112b0024,0); // UFS interrupt enable
++  MmioWrite32(0x112b0060,0); // UTRL run/stop
++  MmioWrite32(0x112b0080,0); // UTMRL run/stop
++  // Windows MT6897 read-only miniport takes over the initialized PHY/link.
++  // Keep HCE only when no command is outstanding and both lists are stopped.
++  // Remove firmware descriptor addresses before the new OS allocates its own.
++  for(I=0;I<1000;I++){
++   if(!(MmioRead32(0x112b0060)&1) && !(MmioRead32(0x112b0080)&1))break;
++   MicroSecondDelay(1);
++  }
++  if(Tr || Tm || I==1000 || (MmioRead32(0x112b0030)&15)!=15){
++   MmioWrite32(0x112b0034,0);
++   DEBUG((DEBUG_ERROR,"DEGAS UFS OS HANDOFF rejected pending DMA or stopped link\n"));
++  }else{
++   MmioWrite32(0x112b0050,0);MmioWrite32(0x112b0054,0);
++   MmioWrite32(0x112b0070,0);MmioWrite32(0x112b0074,0);
++   MemoryFence();
++   DEBUG((DEBUG_ERROR,"DEGAS UFS OS HANDOFF live link idle queues no firmware DMA\n"));
++  }
++  Hce=MmioRead32(0x112b0034);
+  }else{
+-  MmioWrite32(0x112b0050,0);MmioWrite32(0x112b0054,0);
+-  MmioWrite32(0x112b0070,0);MmioWrite32(0x112b0074,0);
+-  MemoryFence();
+-  DEBUG((DEBUG_ERROR,"DEGAS UFS OS HANDOFF live link idle queues no firmware DMA\n"));
++  DEBUG((DEBUG_ERROR,"DEGAS UFS OS HANDOFF skipped inactive\n"));
+  }
+  Mode=MmioRead32(0x1c00a000);
+ #if defined(DEGAS_DIAGNOSTIC_EBS_WATCHDOG) && DEGAS_DIAGNOSTIC_EBS_WATCHDOG
+@@ -41,5 +46,5 @@
+ #endif
+  MemoryFence();
+  DEBUG((DEBUG_ERROR,"DEGAS HANDOFF utrl=%08x utmrl=%08x hce=%08x watchdog_before=%08x after=%08x\n",
+-  Tr,Tm,MmioRead32(0x112b0034),Mode,MmioRead32(0x1c00a000)));
++  Tr,Tm,Hce,Mode,MmioRead32(0x1c00a000)));
+ }
+diff -ruN a/mu/Platforms/Xiaomi/degasPkg/Include/ExpandedRam.inc b/mu/Platforms/Xiaomi/degasPkg/Include/ExpandedRam.inc
+--- a/mu/Platforms/Xiaomi/degasPkg/Include/ExpandedRam.inc	2026-12-15 15:31:08.000000000 +0000
++++ b/mu/Platforms/Xiaomi/degasPkg/Include/ExpandedRam.inc	2026-12-15 16:38:14.000000000 +0000
+@@ -13,8 +13,7 @@
+ {"RAM candidate 07",0x9ffff000ULL,0x18001000ULL,AddMem,SYS_MEM,SYS_MEM_CAP,Conv,WRITE_BACK},
+ {"RAM candidate 08",0xb9f00000ULL,0x5600000ULL,AddMem,SYS_MEM,SYS_MEM_CAP,Conv,WRITE_BACK},
+ {"RAM candidate 09",0xce000000ULL,0x2000000ULL,AddMem,SYS_MEM,SYS_MEM_CAP,Conv,WRITE_BACK},
+-{"RAM candidate 10",0xdb3c0000ULL,0x123c0000ULL,AddMem,SYS_MEM,SYS_MEM_CAP,Conv,WRITE_BACK},
+-{"RAM candidate 11",0xee000000ULL,0xa000000ULL,AddMem,SYS_MEM,SYS_MEM_CAP,Conv,WRITE_BACK},
++{"RAM candidate 11",0xf0000000ULL,0x08000000ULL,AddMem,SYS_MEM,SYS_MEM_CAP,Conv,WRITE_BACK},
+ {"RAM candidate 12",0xf8810000ULL,0x2bf0000ULL,AddMem,SYS_MEM,SYS_MEM_CAP,Conv,WRITE_BACK},
+ {"RAM candidate 13",0xfffff000ULL,0x2fe21000ULL,AddMem,SYS_MEM,SYS_MEM_CAP,Conv,WRITE_BACK},
+ {"RAM candidate 14",0x130000000ULL,0x8000000ULL,AddMem,SYS_MEM,SYS_MEM_CAP,Conv,WRITE_BACK},
+diff -ruN a/mu/Platforms/Xiaomi/degasPkg/Library/MemoryMapLib/MemoryMapLib.c b/mu/Platforms/Xiaomi/degasPkg/Library/MemoryMapLib/MemoryMapLib.c
+--- a/mu/Platforms/Xiaomi/degasPkg/Library/MemoryMapLib/MemoryMapLib.c	2026-12-15 15:31:08.000000000 +0000
++++ b/mu/Platforms/Xiaomi/degasPkg/Library/MemoryMapLib/MemoryMapLib.c	2026-12-19 10:23:55.610342723 +0000
+@@ -15,6 +15,7 @@
+ {"Touch SPI2",0x11012000,0x1000,AddDev,MMAP_IO,UNCACHEABLE,MmIO,NS_DEVICE},
+ {"TOPCKGEN",0x10000000,0x1000,AddDev,MMAP_IO,UNCACHEABLE,MmIO,NS_DEVICE},
+ {"PERICFG AO",0x11036000,0x1000,AddDev,MMAP_IO,UNCACHEABLE,MmIO,NS_DEVICE},
++{"USB MTU3",0x11200000,0x4000,AddDev,MMAP_IO,UNCACHEABLE,MmIO,NS_DEVICE},
+ {"UFS HCI",0x112b0000,0x3000,AddDev,MMAP_IO,UNCACHEABLE,MmIO,NS_DEVICE},
+ {"Watchdog",0x1c00a000,0x1000,AddDev,MMAP_IO,UNCACHEABLE,MmIO,NS_DEVICE},
+ {"SPM power status",0x1c001000,0x1000,AddDev,MMAP_IO,UNCACHEABLE,MmIO,NS_DEVICE},
+@@ -37,6 +38,7 @@
+ {"LK Android initrd",0x66f00000,0x4000000,AddMem,MEM_RES,SYS_MEM_CAP,Reserv,WRITE_BACK},
+ #else
+ {"DXE Heap",0x40480000,DEGAS_GCE_ARENA_BASE-0x40480000,AddMem,SYS_MEM,SYS_MEM_CAP,Conv,WRITE_BACK},
++{"LK original DTB",0x47c80000,0x80000,AddMem,MEM_RES,SYS_MEM_CAP,Reserv,WRITE_BACK},
+ #endif
+ {"GCE tables and packet",DEGAS_GCE_ARENA_BASE,DEGAS_GCE_ARENA_SIZE,AddMem,MEM_RES,SYS_MEM_CAP,Reserv,UNCACHED_UNBUFFERED},
+ {"UFS DMA",0x44470000,0x10000,AddMem,MEM_RES,SYS_MEM_CAP,Reserv,UNCACHED_UNBUFFERED},
+diff -ruN a/mu/Platforms/Xiaomi/degasPkg/degas.dsc b/mu/Platforms/Xiaomi/degasPkg/degas.dsc
+--- a/mu/Platforms/Xiaomi/degasPkg/degas.dsc	2026-12-15 15:31:08.000000000 +0000
++++ b/mu/Platforms/Xiaomi/degasPkg/degas.dsc	2026-12-15 17:49:06.000000000 +0000
+@@ -41,9 +41,15 @@
+ !ifndef DEGAS_ANDROID_EFI_BOOT
+  DEFINE DEGAS_ANDROID_EFI_BOOT=0
+ !endif
++!ifndef DEGAS_HAKIOS_AUTOBOOT
++ DEFINE DEGAS_HAKIOS_AUTOBOOT=0
++!endif
++!ifndef DEGAS_HAKIOS_UFS_HANDOFF
++ DEFINE DEGAS_HAKIOS_UFS_HANDOFF=0
++!endif
+ [BuildOptions]
+  *_*_AARCH64_PP_FLAGS = -DDEGAS_WINDOWS_IDENTITY_OBSERVER=$(DEGAS_WINDOWS_IDENTITY_OBSERVER) -DDEGAS_WINDOWS_BUGCHECK_MONITOR=$(DEGAS_WINDOWS_BUGCHECK_MONITOR)
+- *_*_AARCH64_CC_FLAGS = -march=armv8-a -mstrict-align -Wno-unused-function -DDEGAS_BOOT_OBSERVATION=1 -DDEGAS_WIFI_INIT_TEST=$(DEGAS_WIFI_INIT_TEST) -DDEGAS_ANDROID_EFI_BOOT=$(DEGAS_ANDROID_EFI_BOOT) -DDEGAS_CPU_PARKING_EXPERIMENT=$(DEGAS_CPU_PARKING_EXPERIMENT) -DDEGAS_DIAGNOSTIC_EBS_WATCHDOG=$(DEGAS_DIAGNOSTIC_EBS_WATCHDOG) -DDEGAS_BOOT_CORE=$(DEGAS_BOOT_CORE) -DDEGAS_CPU_TEST_LIMIT=$(DEGAS_CPU_TEST_LIMIT) -DDEGAS_WINDOWS_IDENTITY_OBSERVER=$(DEGAS_WINDOWS_IDENTITY_OBSERVER) -DDEGAS_WINDOWS_BUGCHECK_MONITOR=$(DEGAS_WINDOWS_BUGCHECK_MONITOR) -DDEGAS_NATIVE_CONTEXT_BRIDGE=$(DEGAS_NATIVE_CONTEXT_BRIDGE) -DDEGAS_CPU_TOPOLOGY=$(DEGAS_CPU_TOPOLOGY)
++ *_*_AARCH64_CC_FLAGS = -march=armv8-a -mstrict-align -Wno-unused-function -DDEGAS_BOOT_OBSERVATION=1 -DDEGAS_WIFI_INIT_TEST=$(DEGAS_WIFI_INIT_TEST) -DDEGAS_ANDROID_EFI_BOOT=$(DEGAS_ANDROID_EFI_BOOT) -DDEGAS_CPU_PARKING_EXPERIMENT=$(DEGAS_CPU_PARKING_EXPERIMENT) -DDEGAS_DIAGNOSTIC_EBS_WATCHDOG=$(DEGAS_DIAGNOSTIC_EBS_WATCHDOG) -DDEGAS_BOOT_CORE=$(DEGAS_BOOT_CORE) -DDEGAS_CPU_TEST_LIMIT=$(DEGAS_CPU_TEST_LIMIT) -DDEGAS_WINDOWS_IDENTITY_OBSERVER=$(DEGAS_WINDOWS_IDENTITY_OBSERVER) -DDEGAS_WINDOWS_BUGCHECK_MONITOR=$(DEGAS_WINDOWS_BUGCHECK_MONITOR) -DDEGAS_NATIVE_CONTEXT_BRIDGE=$(DEGAS_NATIVE_CONTEXT_BRIDGE) -DDEGAS_CPU_TOPOLOGY=$(DEGAS_CPU_TOPOLOGY) -DDEGAS_HAKIOS_AUTOBOOT=$(DEGAS_HAKIOS_AUTOBOOT) -DDEGAS_HAKIOS_UFS_HANDOFF=$(DEGAS_HAKIOS_UFS_HANDOFF)
+ [PcdsFixedAtBuild]
+  gArmTokenSpaceGuid.PcdSystemMemoryBase|0x40000000
+  gArmPlatformTokenSpaceGuid.PcdCPUCoresStackBase|0x40400000

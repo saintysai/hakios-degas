@@ -1,0 +1,19 @@
+{
+  "source": "OS306 B27 pinned archive only",
+  "component_bytes": 1077440,
+  "component_sha256": "8670b4837866620d69409bbb12599c83352569b145646e40ed02aee7f303c769",
+  "mu_reference_component": "6afd84aefda089681f0ec4a224c6710228f525ec312bfa2532977be9e4496580",
+  "same_lk_component": false,
+  "base": {
+    "nodes": 1693,
+    "marker_nodes": 0
+  },
+  "unmerged_overlay": {
+    "nodes": 642,
+    "marker_nodes": 0
+  },
+  "live_lk": "unknown",
+  "temporary_entry": "unverified",
+  "device_access": false,
+  "boot_ready": false
+}

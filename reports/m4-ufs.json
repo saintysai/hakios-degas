@@ -1,0 +1,61 @@
+{
+  "scope": "static, B27 archive vs Mu defaults only",
+  "stock": {
+    "archive": "OS306 B27",
+    "boot_bytes": 67108864,
+    "sha256": "ac1b05ffb5cdb75da34ac0f4066a24cb90f95df979466e9bedb0f22c55ba153b",
+    "raw_bytes": 35637760,
+    "crc": "be548986",
+    "crc_at_default_size": "18d1d942",
+    "arm64": [
+      0,
+      36306944,
+      10
+    ],
+    "pe_size": 36306944,
+    "section_alignment": 65536,
+    "sections": [
+      {
+        "name": ".text",
+        "rva": 65536,
+        "virtual_size": 33226752,
+        "file_start": 65536,
+        "file_bytes": 33226752
+      },
+      {
+        "name": ".data",
+        "rva": 33292288,
+        "virtual_size": 3014656,
+        "file_start": 33292288,
+        "file_bytes": 2345472
+      }
+    ]
+  },
+  "mu": {
+    "revision": "0da24f6fcfedeb2a7a6fde3657fadae16724cf8e",
+    "pack_limit": 67108864,
+    "start": 1109393408,
+    "pack_end": 1145569280,
+    "gce_start": 1145307136,
+    "default_size": 35432960,
+    "default_crc": "d83afbc1",
+    "legacy_sha": "dbb1b31dfc4cc1beee2bd4600591cf5420d39969b5ab142b9eeb3ef2e442668a",
+    "legacy_arm64": [
+      0,
+      36110336,
+      10
+    ]
+  },
+  "legacy_hash_matches": false,
+  "legacy_header_matches": false,
+  "efi_default_length_matches": false,
+  "efi_default_crc_matches": false,
+  "pack_end_beyond_gce_start": 262144,
+  "raw_staging_free_bytes": 275968,
+  "extra_space_required_by_pe": 669184,
+  "hypothetical_in_place_overrun_bytes": 393216,
+  "loader_destination_on_phone": "unknown",
+  "live_lk_ram_entry": "unverified",
+  "device_access": false,
+  "boot_ready": false
+}

@@ -1,0 +1,32 @@
+{
+  "board": "QEMU virt",
+  "cpu": "cortex-a76",
+  "firmware": "Ubuntu QEMU_EFI.fd",
+  "device_access": false,
+  "boot_ready": false,
+  "xnu": false,
+  "source_sha256": "c510e3a13688dd7f2fbb2664c152607c3e354232c6d5100c3df061302d6fcb2b",
+  "runner_sha256": "9b65a9faf4f3126d060386fe0e3d0967197cc16d636d8e69104b6e7b12e617f4",
+  "firmware_sha256": "d2d1228a664adbaed2148c2661e30c930af9bf09f03b6d5aa2a8bbc9cb5cab43",
+  "qemu": "QEMU emulator version 8.2.2 (Debian 1:8.2.2+ds-0ubuntu1.20)",
+  "negative_control": {
+    "decision": "deny_before_cpu",
+    "state": "prelaunch",
+    "block_devices": 1,
+    "nodes": [
+      "null-co"
+    ],
+    "read_only": true,
+    "markers": []
+  },
+  "ram": {
+    "decision": "allow_qemu_only",
+    "markers": [
+      "M1_NO_BLOCK_IO",
+      "M1_RAM_CHILD_OK",
+      "M1_CHILD_RETURNED"
+    ],
+    "block_devices": 0,
+    "nodes": []
+  }
+}

@@ -1,0 +1,139 @@
+{
+  "run": "m12-run-02",
+  "board": "QEMU virt",
+  "machine": "virt,gic-version=3",
+  "accel": "tcg,tb-size=384",
+  "cpu": "cortex-a76",
+  "smp_cpus": 2,
+  "ram_mib": 6144,
+  "display": "ramfb",
+  "payload_addr": "0xf0000000",
+  "firmware": "d2d1228a664adbaed2148c2661e30c930af9bf09f03b6d5aa2a8bbc9cb5cab43",
+  "board_selected": "degas-mt6897",
+  "eoimode_fix_verified": true,
+  "device_access": false,
+  "android_executed": false,
+  "xnu_executed": true,
+  "full_mu_firmware": false,
+  "live_dtb": false,
+  "boot_ready": false,
+  "darwin": "e0a081abc507a8856b09576efbfb901dfc7497de",
+  "darwin_inputs": {
+    "efi.h": "af6fc891bfb39e950ce582ca99fc10ee596cf30cc37da0431675a981c0b06b13",
+    "mkpayload.py": "f5a1aec8de1aed3d6e88f05851279639d5062d3b666fff1a294b0ed48c08d717",
+    "src/xnu.h": "2a48e15ee04464e52ca479662925033a668e0192db6ea876886db149b05226ec",
+    "src/base.c": "d324ed28d13b2168b03d83c2b6148d1adc866173e9bb7e81885c46773f756fda",
+    "src/conventions.h": "d8e0957e2a951801dd0ea02745aa0f3838f21df8b8c7c2bb3d144c2d63bd1a87",
+    "src/console.c": "d41941f89cfa8fc1b8a6e82e95bbe2c88ec958b4fd79ef4d95c9a092f061b57a",
+    "src/payload.c": "01382421755688b3a52b22413c197a77ca97adc117c584ffe0fdd7a58a3b3eb1",
+    "src/devicetree.c": "2c63d777064cfaab062cd2696a56430e6687c78910795879011fa51a9cf9ff92",
+    "src/nvram.c": "1e5f0b7c8dd6225f6b07d81e0c23fb18c6bf489dc8cf1336e9230e79ee7bdc04",
+    "src/unit.c": "63a82c082d0c0a83b2881c3b2fcf3c1f43fe2cba1ca587e8601d103e62d59f18",
+    "src/window.c": "9fd8aafd7a2a890d070a7bb87ae08933011f3a148da42ce0b6794d7be553738b"
+  },
+  "xnu_inputs": {
+    "kernel": {
+      "path": "work/xnu-degas-01/xnu-12377-degas/BUILD/obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837",
+      "size": 18508936,
+      "sha256": "f8201a5d2920a998387af2a979c76d13308dd1cf82da11cf8b0afb85273fe377"
+    },
+    "ramdisk": {
+      "path": "work/xnu-d27-01/root.img",
+      "size": 4194304,
+      "sha256": "effe8fd739422a1be96c296c8edcd6602d6f262cc0475dce1bf0671688374746"
+    }
+  },
+  "artifacts": {
+    "payload.bin": "81e429aa57c8964693134f99ceb6c9b073569fb490d027e01658e7e2240aa1e8",
+    "m12_loader.efi": "4400d9bab0c63f7013f18205fa689f9ca2721f01bab58f08856ff0684c5d37ad"
+  },
+  "sources": {
+    "tools/m12_lab.py": "7630db87e62ed54fbae5f22a88b70207b516e4310e35c67017127bbc17df3ced",
+    "tools/m12_model.py": "4dea65c538fa8caaf8efd20b552bd17b011080ae880a9ff54e8de88c757f7cd1",
+    "experiments/m12/handoff.S": "ec029a2ca03f260bde71aa5dfdff812e4c7f8decb8286d73424bc6a8b51a610d",
+    "experiments/m12/m12_loader.c": "4d247969e5e67277fe9a0aba4b90c2694e97127b492f198bb5a0ac898ff012d4",
+    "experiments/m12/soc.dtsi": "f5290a6aba7284a779f8838bbdca53b7af6665047fdaffa39db04368004ec2bc",
+    "experiments/m12/board.dts": "799fcb87a9b45ac342f1a79ed4c44ff48cd391a69b5d0387723238b92cc53076",
+    "experiments/m12/mtk-bringup.config": "ed4c53ecc8fa52af878203c80902f989c75fcf49a2a373438f24d31470404439"
+  },
+  "control": {
+    "decision": "denied_before_cpu",
+    "nodes": [
+      "null-co"
+    ],
+    "markers": []
+  },
+  "xnu_boot": {
+    "ram_mib": 6144,
+    "win_size_mib": 2688,
+    "cntfrq": 62500000,
+    "cmdline": "debug=0x8 serial=3 -v cpus=2 rd=md0 console_screen=1",
+    "pre_ebs": {
+      "physBase": "0x48000000",
+      "winSize": "0xa8000000",
+      "entry_pa": "0x4b5864a8",
+      "ba_pa": "0x4ca60000",
+      "dt_pa": "0x4ca50000",
+      "dt_len": "0x33b4",
+      "pram_pa": "0xeff00000",
+      "fb_base": "0x1bc430000",
+      "fb_width": 800,
+      "fb_height": 600,
+      "v_display": 0
+    },
+    "kernel_release": "12377.121.6",
+    "kernel_version": "Darwin Kernel Version 12377.121.6: Tue Dec 15 15:02:09 UTC 2026; boxd:xnu-12377-degas/BUILD/obj/DEVELOPMENT_ARM64_BCM2837",
+    "kconfig": "mtk-bringup.config",
+    "platform": "qemu,virt",
+    "board_name": "degas-mt6897",
+    "board_description": "Xiaomi 14T (degas, MT6897)",
+    "board_soc": "mt6897",
+    "ncpu": 2,
+    "cpus_registered": [
+      0,
+      1
+    ],
+    "machine": "QEMU-virt",
+    "ostype": "Darwin",
+    "root_device": "md0",
+    "root_fs": "apfs",
+    "init_program": "/sbin/launchd",
+    "init_pid": 1,
+    "about_memory_mib": 2687,
+    "shell_commands": [
+      "about",
+      "sysctl kern.version kern.osrelease kern.ostype hw.machine hw.ncpu hw.board.name",
+      "ps",
+      "df"
+    ],
+    "ps": [
+      {
+        "pid": 1,
+        "ppid": 0,
+        "uid": 0,
+        "name": "launchd"
+      },
+      {
+        "pid": 0,
+        "ppid": 0,
+        "uid": 0,
+        "name": "kernel_task"
+      }
+    ],
+    "frame": {
+      "size": [
+        800,
+        600
+      ],
+      "non_black_pixels": 30889,
+      "sha256": "bda4ff7443bc29a1f65118b46491a3f2ce927cdb91fe40c47c7580330fe005bc"
+    },
+    "diskless_checks": [
+      "prelaunch",
+      "running_shell",
+      "paused_capture"
+    ],
+    "qemu_exit_code": 0,
+    "serial": "b3f0b31c4d223fa11f7f8df7ece3e917b1cf05dbfac0b2f213b815d8eb54730c"
+  }
+}

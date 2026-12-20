@@ -1,0 +1,25 @@
+{
+  "run": "m4-pe-01",
+  "board": "QEMU virt",
+  "ram_mib": 512,
+  "firmware": "d2d1228a664adbaed2148c2661e30c930af9bf09f03b6d5aa2a8bbc9cb5cab43",
+  "guest": "632fc15c743bb5d4ed92a5fea20f1cbc40b6df7ef25780bb61de9309ad2ab300",
+  "source": "d68e9a081b2a8b85cce5e246bd163f5d32671fb867ef96a5f91b21087beb3fc6",
+  "runner": "2d61e1880b929f36e4d3e8ec3222bcc92af1163234628a37d04146037a639895",
+  "input": "90349836d0b3d1aa212bd31094da76edb79ac6c5c21f12a09804c10a592ee39e",
+  "synthetic_only": true,
+  "started_image": false,
+  "device_access": false,
+  "boot_ready": false,
+  "control": "denied_before_cpu",
+  "mapping": {
+    "source": 1552617472,
+    "destination": 1511194624,
+    "file_bytes": 35637760,
+    "loaded_bytes": 36306944,
+    "zero_fill_bytes": 669184,
+    "source_crc": "041e3f2d",
+    "disjoint": true,
+    "unloaded": true
+  }
+}

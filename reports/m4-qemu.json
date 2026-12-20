@@ -1,0 +1,130 @@
+{
+  "run": "m4-run-01",
+  "board": "QEMU virt",
+  "firmware": "d2d1228a664adbaed2148c2661e30c930af9bf09f03b6d5aa2a8bbc9cb5cab43",
+  "boot_ready": false,
+  "xnu_executed": false,
+  "android_executed": false,
+  "device_access": false,
+  "full_mu_firmware": false,
+  "artifacts": {
+    "parent.efi": "ca20faaba2234761bab818ceb737b392d3ae0230d8ea97fb0a9624609612a839",
+    "child.efi": "a5836c915d87f5b0cc6d0c1c96efdc83ea438e5d26d791864a9c6475d62bc67e",
+    "m3gfx.inc": "7f55145bd80716db08293ca46869739d8f4df9d4999772972c30201ef1075df1",
+    "fixtures.inc": "3872fbff86ac3560c8cb72b557ed0b0b5960c28274c831de1b21749d68ea57d2"
+  },
+  "control": {
+    "decision": "denied_before_cpu",
+    "nodes": [
+      "null-co"
+    ],
+    "markers": []
+  },
+  "trials": [
+    {
+      "ram_mib": 512,
+      "original_mib": 1344,
+      "occupied_mib": 1408,
+      "selected_mib": 1280,
+      "claim": "EFI_NOT_FOUND",
+      "window_mib": 128,
+      "independent_crc_match": true,
+      "nodes_before": [],
+      "nodes_after": [],
+      "markers": [
+        "M4_MENU_READY",
+        "M4_KEY_DENIED",
+        "M4_ANDROID_BLOCKED",
+        "M4_KEY_DENIED",
+        "M4_BACK",
+        "M4_LAB_ONLY",
+        "M2_MU_READY",
+        "M2_DENY_CRC",
+        "M2_DENY_SHORT",
+        "M2_DENY_ENTRY",
+        "M2_DENY_EXTRA",
+        "M2_DENY_LAYOUT",
+        "M4_TRACE",
+        "M4_FRAGMENTED",
+        "M4_BUSY_DENIED",
+        "M4_LAYOUT_OK",
+        "M4_RELEASED",
+        "M2_XNUP_OK",
+        "M2_MACH_LAYOUT_OK",
+        "M2_TREE_MATCH",
+        "M2_RETURN_OK",
+        "M2_COMPLETE",
+        "M4_COMPLETE"
+      ],
+      "tree_bytes": 352,
+      "tree_crc": 68124396,
+      "args_page_crc": 3776322780,
+      "layout_crc": 3269849773,
+      "layout_bytes": 114688,
+      "frames": {
+        "menu": {
+          "size": [
+            800,
+            600
+          ],
+          "sha256": "dda5c371d6946594519466e15b38d832e4faf56093416568287e24717a31de7a"
+        },
+        "layout": {
+          "size": [
+            800,
+            600
+          ],
+          "sha256": "067aeed0f7d421749e253ecf0652a6324d8cbd341976b9248a53be6d981c135f"
+        }
+      }
+    },
+    {
+      "ram_mib": 768,
+      "original_mib": 1600,
+      "occupied_mib": 1664,
+      "selected_mib": 1536,
+      "claim": "EFI_NOT_FOUND",
+      "window_mib": 128,
+      "independent_crc_match": true,
+      "nodes_before": [],
+      "nodes_after": [],
+      "markers": [
+        "M4_MENU_READY",
+        "M4_KEY_DENIED",
+        "M4_ANDROID_BLOCKED",
+        "M4_KEY_DENIED",
+        "M4_BACK",
+        "M4_LAB_ONLY",
+        "M2_MU_READY",
+        "M2_DENY_CRC",
+        "M2_DENY_SHORT",
+        "M2_DENY_ENTRY",
+        "M2_DENY_EXTRA",
+        "M2_DENY_LAYOUT",
+        "M4_TRACE",
+        "M4_FRAGMENTED",
+        "M4_BUSY_DENIED",
+        "M4_LAYOUT_OK",
+        "M4_RELEASED",
+        "M2_XNUP_OK",
+        "M2_MACH_LAYOUT_OK",
+        "M2_TREE_MATCH",
+        "M2_RETURN_OK",
+        "M2_COMPLETE",
+        "M4_COMPLETE"
+      ],
+      "tree_bytes": 352,
+      "tree_crc": 58102723,
+      "args_page_crc": 675397169,
+      "layout_crc": 1080900273,
+      "layout_bytes": 114688
+    }
+  ],
+  "sources": {
+    "tools/m4_lab.py": "8a30b2f896b1e14d25a67979ffcab2a662309ac1dc50cd75d41e1c42ced64736",
+    "tools/m4_model.py": "09eb27f436113aa4427a8714287baf3420fba56fe1318e768553e7be453f7774",
+    "experiments/m4/client.c": "29a36578d975951a9b920f87c11279066d4820da26c086b19ddfa3a730c5913c",
+    "experiments/m4/layout.c": "63fa4e3427520b4783c9c4e3156afa9ea7b829d34161b286f59b8ae37fb55f5c",
+    "experiments/m4/menu.c": "e8dc2c206d74bce2f136e49b2ede954ff292584ef37726ad9a651ec8becd8790"
+  }
+}

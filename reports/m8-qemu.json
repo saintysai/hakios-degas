@@ -1,0 +1,101 @@
+{
+  "run": "m8-run-02",
+  "board": "QEMU virt",
+  "firmware": "d2d1228a664adbaed2148c2661e30c930af9bf09f03b6d5aa2a8bbc9cb5cab43",
+  "device_access": false,
+  "android_executed": false,
+  "xnu_executed": false,
+  "full_mu_firmware": false,
+  "live_dtb": false,
+  "boot_ready": false,
+  "libfdt": "cfff805481bdea27f900c32698171286542b8d3c",
+  "lab_guid": "8b4c9d21-7e42-4a19-913e-5c8420d81a08",
+  "artifacts": {
+    "parent.efi": "65a610a3ea2f36306e4dbeb78218b8c620e2ca08ccc491fa5e1a443a4dea2f03",
+    "consumer.efi": "5f08f6b7321b65c2f9e1e7ef54443faab7e329039ce877fd2fffe0f9ea323cc9",
+    "child.inc": "14b38a84e9dff22d304ce2a16e69806965d206fcb76716a846c23213abab6e29"
+  },
+  "library": {
+    "fdt.c": "3cbcd38b08f16025a81086dbf24fb920fb752435dcb9d852595d407b1d09dd9e",
+    "fdt_ro.c": "92d69094f58e3f11c111b821375b854fe8a8e68fec36c8dd0f3f0ac6980649a9",
+    "fdt_check.c": "17475451c6fece9b27097b3a3709540299e2316ca33a1c37605b97230ff31c7e",
+    "fdt.h": "60269146c0f49a3da5e260763f4c59ff3257bc1ca01d0b11784ded6d2cb07492",
+    "libfdt.h": "4667c976a8fab4c881dabcb0a279a3b1666e6d9b72e4a838bdf705a81e390d02",
+    "libfdt_env.h": "273bb264cacd60bb005cfa558bee084558469b9107eaf40d7e1362571ed1bc94",
+    "libfdt_internal.h": "7c29a6e30115cdd0a30fb4014c7674ead0d4bd39b9989bed46acb4f838bbd4e8"
+  },
+  "sources": {
+    "tools/m8_lab.py": "3530a4dc1d3fa372b2cf34d1e7c3b4787bca126ebfe845cd64403d036cc69b35",
+    "tools/m8_model.py": "5d533cd38ed6b4b79106749a20773f11f6240cb1df4fb2d891cf79111ac1b2f4",
+    "experiments/m8/m8_guid.h": "bd160b9520eb1ee4cc770b471336baf8fb89e14c4c0a2388bfc25894cdf2fdab",
+    "experiments/m8/consumer.c": "eb4424ea99207118214fea4402255dcd14866b57fdf0343129ea866c638769e0",
+    "experiments/m8/parent.c": "1efa57aecd9ad3ff063dade06f5747802b951c8fe08bd9193cf74744c825e4f5"
+  },
+  "control": {
+    "decision": "denied_before_cpu",
+    "nodes": [
+      "null-co"
+    ],
+    "markers": []
+  },
+  "trials": [
+    {
+      "ram_mib": 512,
+      "init_table_entries": 9,
+      "stale_retired": 7,
+      "cases": {
+        "valid_install_and_cleanup": 0,
+        "invalid_dtb_never_installed": 1,
+        "invalid_node_never_installed": 2,
+        "invalid_prop_never_installed": 3,
+        "receiver_missing_table": 10,
+        "receiver_abort_recovers": 11,
+        "corrupted_receiver_image_recovers": 12,
+        "retry_after_failure_clean": 0,
+        "replace_in_place_no_duplicate": 0,
+        "post_uninstall_receiver_sees_absent": 10,
+        "double_uninstall_returns_not_found": 13,
+        "final_clean_handoff": 0
+      },
+      "frame": {
+        "size": [
+          800,
+          600
+        ],
+        "sha256": "76027e44f303031b146722b43ef9578f1066704ee1699f0b98895f69d47b8ece"
+      },
+      "serial": "2af8d7bd4a7def4eed85c6b58258c7315197b1d2a8f0e72b502fe62174e7ea52",
+      "diskless_checks": [
+        "prelaunch",
+        "midpoint_marker",
+        "completion"
+      ]
+    },
+    {
+      "ram_mib": 768,
+      "init_table_entries": 9,
+      "stale_retired": 7,
+      "cases": {
+        "valid_install_and_cleanup": 0,
+        "invalid_dtb_never_installed": 1,
+        "invalid_node_never_installed": 2,
+        "invalid_prop_never_installed": 3,
+        "receiver_missing_table": 10,
+        "receiver_abort_recovers": 11,
+        "corrupted_receiver_image_recovers": 12,
+        "retry_after_failure_clean": 0,
+        "replace_in_place_no_duplicate": 0,
+        "post_uninstall_receiver_sees_absent": 10,
+        "double_uninstall_returns_not_found": 13,
+        "final_clean_handoff": 0
+      },
+      "frame": null,
+      "serial": "2af8d7bd4a7def4eed85c6b58258c7315197b1d2a8f0e72b502fe62174e7ea52",
+      "diskless_checks": [
+        "prelaunch",
+        "midpoint_marker",
+        "completion"
+      ]
+    }
+  ]
+}

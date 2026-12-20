@@ -1,0 +1,138 @@
+{
+  "run": "m10-run-01",
+  "board": "QEMU virt",
+  "machine": "virt,gic-version=3,accel=tcg",
+  "cpu": "cortex-a76",
+  "firmware": "d2d1228a664adbaed2148c2661e30c930af9bf09f03b6d5aa2a8bbc9cb5cab43",
+  "device_access": false,
+  "android_executed": false,
+  "xnu_executed": false,
+  "full_mu_firmware": false,
+  "live_dtb": false,
+  "boot_ready": false,
+  "darwin": "e0a081abc507a8856b09576efbfb901dfc7497de",
+  "darwin_inputs": {
+    "efi.h": "af6fc891bfb39e950ce582ca99fc10ee596cf30cc37da0431675a981c0b06b13",
+    "mkpayload.py": "f5a1aec8de1aed3d6e88f05851279639d5062d3b666fff1a294b0ed48c08d717",
+    "src/xnu.h": "2a48e15ee04464e52ca479662925033a668e0192db6ea876886db149b05226ec",
+    "src/base.c": "d324ed28d13b2168b03d83c2b6148d1adc866173e9bb7e81885c46773f756fda",
+    "src/conventions.h": "d8e0957e2a951801dd0ea02745aa0f3838f21df8b8c7c2bb3d144c2d63bd1a87",
+    "src/console.c": "d41941f89cfa8fc1b8a6e82e95bbe2c88ec958b4fd79ef4d95c9a092f061b57a",
+    "src/payload.c": "01382421755688b3a52b22413c197a77ca97adc117c584ffe0fdd7a58a3b3eb1",
+    "src/devicetree.c": "2c63d777064cfaab062cd2696a56430e6687c78910795879011fa51a9cf9ff92",
+    "src/nvram.c": "1e5f0b7c8dd6225f6b07d81e0c23fb18c6bf489dc8cf1336e9230e79ee7bdc04",
+    "src/unit.c": "63a82c082d0c0a83b2881c3b2fcf3c1f43fe2cba1ca587e8601d103e62d59f18",
+    "src/window.c": "9fd8aafd7a2a890d070a7bb87ae08933011f3a148da42ce0b6794d7be553738b"
+  },
+  "artifacts": {
+    "dummy_xnu.bin": "5c122d6a026669ad2833ce552a24c8bcc913ccc9fc6d05eb61e7f6c7a1c1a512",
+    "dummy_xnu.macho": "efb40f2fb2dc6f441c230c6f7e69bb81c191a407a22ca559730ec46ea196b502",
+    "ramdisk.bin": "99b395638459229c2c06fb1d4af482d10f03f2d4bb2cc8dfd1d4460d0d43d2f8",
+    "payload.bin": "d5097b3377c259af0e7c7952b5aee222ca3b15ee4e58d9841c49e93ec20c56df",
+    "payload.inc": "fb391348f7a2297af3cccc61a572248e30a1b531bde09e062a9a88fd03812487",
+    "m10_loader.efi": "3b58e9d24e767fe814eafd30c6627620ef6184e94ff869156fae82b011c408f7"
+  },
+  "sources": {
+    "tools/m10_lab.py": "172259b9eecff89c614e336d61e28dff5b53d62be55c2581026ccea2840bfa3d",
+    "tools/m10_model.py": "25bfecda74a81542205d4b40f9ab1aedb512ac4748e28fd059d5810fdbf3f0b1",
+    "experiments/m10/dummy_xnu.S": "f77f893f0e8adfac58cc096e1e882c1a0a62bf22c81999978554c02abdb63678",
+    "experiments/m10/handoff.S": "3e1a873bf62fff43c0dbc7245a2ab4652dc3864bdffb282a71a68684a062f8db",
+    "experiments/m10/m10_loader.c": "8934b290c2a965c19a97cd8f32f7e164e7cfd34eb96ce38f430a040f7b7869bc"
+  },
+  "control": {
+    "decision": "denied_before_cpu",
+    "nodes": [
+      "null-co"
+    ],
+    "markers": []
+  },
+  "trials": [
+    {
+      "ram_mib": 512,
+      "win_size_mib": 320,
+      "cntfrq": 62500000,
+      "pre_ebs": {
+        "physBase": "0x48000000",
+        "winSize": "0x14000000",
+        "entry_pa": "0x4b005000",
+        "ba_pa": "0x4b020000",
+        "dt_pa": "0x4b010000",
+        "dt_len": "0x3140",
+        "pram_pa": "0x5bf00000"
+      },
+      "xnu_entry": {
+        "physBase": "0x0000000048000000",
+        "ba_pa": "0x000000004b020000",
+        "dt_pa": "0x000000004b010000",
+        "dt_len": "0x00003140",
+        "current_el": "0x1",
+        "sctlr_low": "0x30d00988",
+        "daif": "0x000003c0",
+        "icc_ctlr": "0x00008c00",
+        "cntv_ctl": "0x00000002",
+        "nprops": "0x0000000b",
+        "nchildren": "0x00000008",
+        "bss_ok": 1,
+        "rd_ok": 1,
+        "pram_ok": 1
+      },
+      "shutdown_reason": "guest-shutdown",
+      "shutdown_guest": true,
+      "qemu_exit_code": 0,
+      "serial": "6f12646eae5d7ad5ac1b1e680ff348c2c960ada707ccd1b481096970e2e76353",
+      "diskless_checks": [
+        "prelaunch",
+        "shutdown"
+      ]
+    },
+    {
+      "ram_mib": 768,
+      "win_size_mib": 576,
+      "cntfrq": 62500000,
+      "pre_ebs": {
+        "physBase": "0x48000000",
+        "winSize": "0x24000000",
+        "entry_pa": "0x4b005000",
+        "ba_pa": "0x4b020000",
+        "dt_pa": "0x4b010000",
+        "dt_len": "0x3140",
+        "pram_pa": "0x6bf00000"
+      },
+      "xnu_entry": {
+        "physBase": "0x0000000048000000",
+        "ba_pa": "0x000000004b020000",
+        "dt_pa": "0x000000004b010000",
+        "dt_len": "0x00003140",
+        "current_el": "0x1",
+        "sctlr_low": "0x30d00988",
+        "daif": "0x000003c0",
+        "icc_ctlr": "0x00008c00",
+        "cntv_ctl": "0x00000002",
+        "nprops": "0x0000000b",
+        "nchildren": "0x00000008",
+        "bss_ok": 1,
+        "rd_ok": 1,
+        "pram_ok": 1
+      },
+      "shutdown_reason": "guest-shutdown",
+      "shutdown_guest": true,
+      "qemu_exit_code": 0,
+      "serial": "532d35dcefcf3292ee229bd4fa1dcc5d0f99426d530d800e4ddbf918b2e893c6",
+      "diskless_checks": [
+        "prelaunch",
+        "shutdown"
+      ]
+    }
+  ],
+  "psci_autoexit": {
+    "ram_mib": 512,
+    "win_size_mib": 320,
+    "shutdown_reason": "guest-shutdown",
+    "shutdown_guest": true,
+    "qemu_exit_code": 0,
+    "serial": "6f12646eae5d7ad5ac1b1e680ff348c2c960ada707ccd1b481096970e2e76353",
+    "diskless_checks": [
+      "prelaunch"
+    ]
+  }
+}

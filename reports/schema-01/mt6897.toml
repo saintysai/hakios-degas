@@ -1,0 +1,19 @@
+name = "mt6897"
+description = "MT6897 - static schema check only"
+
+[platform]
+gic_dist = 0xc400000
+gic_redist = 0xc440000
+cores = 8
+core_shift = 8
+big_cores = [4, 5, 6]
+psci = "smc"
+uart0 = 0x11001000
+io_base = 0xc000000
+io_size = 0x11000000
+
+[blocks]
+gpio = 0x10005000
+topckgen = 0x10000000
+mali = 0x13000000
+toprgu = 0x1c00a000

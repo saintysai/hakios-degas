@@ -1,0 +1,33 @@
+{
+  "run": "m5-view-01",
+  "scope": "x86 host mocks only",
+  "mu": "0da24f6fcfedeb2a7a6fde3657fadae16724cf8e",
+  "header": "64930a9fd26a8675bdded28b6e28b38efe7749c38130cfcc12490ff6bfdd8d7d",
+  "cases": [
+    "normal",
+    "shared mode",
+    "eight views",
+    "ninth view rejected",
+    "second protocol failure after two views",
+    "temporary CRC error",
+    "wrong base",
+    "allocation refused",
+    "missing handles",
+    "map read failed",
+    "wrong memory type",
+    "runtime memory",
+    "overlap",
+    "short reservation",
+    "size overflow",
+    "missing reservation",
+    "duplicate reservation"
+  ],
+  "retry": "passed",
+  "archive": "75482095d24b99b337d9924dab55fe7f6bf7b63f27c9108ea74f529ba587c2d9",
+  "source": "8829e13f0d35c6edf1b939f5bdd5f258c7b986c8f0626760a7033f6ba3f6af52",
+  "runner": "689ba0e9516ce4224fa39e04fc6f6ebc0abad5d4fad66c933515b15c91b41752",
+  "binary": "80ce7c07320386721ed66261c383ba353737146a5c7aaaf953d1d13f8cedfba0",
+  "log": "aa4abda787fa6cf716a45e8c23b20aa4b39c82e92a0e64d3ea994de0e26c6c85",
+  "device_access": false,
+  "boot_ready": false
+}

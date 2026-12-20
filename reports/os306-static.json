@@ -1,0 +1,77 @@
+{
+  "blocks": {
+    "gpio": 268455936,
+    "mali": 318767104,
+    "topckgen": 268435456,
+    "toprgu": 469803008
+  },
+  "boot_ready": false,
+  "images": {
+    "boot": {
+      "kernel_bytes": 16626503,
+      "kernel_format": "lz4-legacy",
+      "ramdisk_bytes": 0,
+      "version": 4
+    },
+    "init_boot": {
+      "kernel_bytes": 0,
+      "kernel_format": "none",
+      "ramdisk_bytes": 3070423,
+      "version": 4
+    },
+    "vendor_boot": {
+      "dtb_bytes": 400206,
+      "dtb_offset": 54464512,
+      "page": 4096,
+      "ramdisk_bytes": 54460030,
+      "ramdisk_fragments": 2,
+      "version": 4
+    }
+  },
+  "platform": {
+    "big_cores": [
+      4,
+      5,
+      6,
+      7
+    ],
+    "core_shift": 8,
+    "cores": 8,
+    "gic_dist": 205520896,
+    "gic_redist": 205783040,
+    "psci": "smc"
+  },
+  "scope": "B27 OS306 static DTB and unmerged DTBO only",
+  "static": {
+    "chip": "mediatek,MT6897",
+    "cpu_types": [
+      "arm,cortex-a510",
+      "arm,cortex-a510",
+      "arm,cortex-a510",
+      "arm,cortex-a510",
+      "arm,cortex-a715",
+      "arm,cortex-a715",
+      "arm,cortex-a715",
+      "arm,cortex-a715"
+    ],
+    "dtb_nodes": 1693,
+    "dtbo_nodes": 642,
+    "panel_symbols": [
+      "degas_36_02_0b_dsc_cmd",
+      "degas_42_02_0a_dsc_cmd"
+    ],
+    "simple_framebuffers": [],
+    "static_ramoops": [],
+    "timer_hz": 13000000,
+    "touch_overlay": [
+      "/fragment@59/__overlay__/xiaomi_touch@0"
+    ],
+    "uart_candidates": [
+      "/soc/serial@11001000",
+      "/soc/serial@11002000",
+      "/soc/serial@11003000",
+      "/soc/serial@11004000"
+    ],
+    "ufs_node": "/soc/ufshci@112b0000"
+  }
+}

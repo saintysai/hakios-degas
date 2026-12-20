@@ -1,0 +1,47 @@
+# Build artifacts & compiled objects
+*.o
+*.obj
+*.a
+*.so
+*.dylib
+*.efi
+*.elf
+*.fd
+*.bin
+*.bin.gz
+*.img
+*.simg
+*.apfs
+*.dmg
+*.ipsw
+*.dtb
+*.dtbo
+*.metallib
+*.bc
+*.ll
+*.raw
+*.pftrace
+*.log
+
+# Python caches
+__pycache__/
+*.py[cod]
+.venv/
+
+# Proprietary blobs & extracted firmware (never commit)
+xnu/bsd/dev/board/mtk_mali_csffw_blob.c
+firmware/
+vendor/
+upstream/
+work/
+out/
+build*/
+logs/
+private/
+
+# Secrets & keys
+*.pem
+*.key
+*.p12
+.env
+.env.*

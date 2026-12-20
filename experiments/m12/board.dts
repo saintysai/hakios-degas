@@ -1,0 +1,22 @@
+/dts-v1/;
+
+// Xiaomi 14T (degas, MT6897) -- minimal Darwin 27 bring-up board package.
+// Zero hardware features enabled until live OS306 capture + cpus=1 RAMDisk boot succeeds.
+/ {
+	name = "degas-mt6897";
+	description = "Xiaomi 14T (degas, MT6897)";
+	soc = "mt6897";
+
+	features = <>;
+
+	// DSI command-mode panel; never touch Qualcomm MDSS DSI registers.
+	backlight {
+		type = "soft";
+	};
+
+	// Uncomment loader { } ONLY after live OS306 GOP capture confirms fb-base and io-base/io-size in soc.dtsi:
+	// (OS3.0.303 live DT observed 0xfcc2f000, 1220x2712, pitch 4992 B, BGRA8888 -- NEEDS OS306 LIVE CAPTURE!)
+	// loader {
+	// 	fb-base = <0xfcc2f000>;
+	// };
+};

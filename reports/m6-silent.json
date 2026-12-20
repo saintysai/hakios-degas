@@ -1,0 +1,36 @@
+{
+  "run": "m6-silent-01",
+  "board": "QEMU virt",
+  "ram_mib": 512,
+  "runner": "54d95933cb4b0c6e0008e3d45b347ba9152ba8c23dc0d662788cb1eccaed2eba",
+  "parent": "e1e2de13946483b07a0b7326c3f2675afdcae744ace56cc24a12176b8f0f79fe",
+  "firmware": "d2d1228a664adbaed2148c2661e30c930af9bf09f03b6d5aa2a8bbc9cb5cab43",
+  "serial_sha256": "fd15d3b8c16e66819b0d055b302d5f08f7c9a55494c2a99256c69c6988996826",
+  "input": "none",
+  "device_access": false,
+  "boot_ready": false,
+  "android_executed": false,
+  "xnu_executed": false,
+  "outcome": "expected_supervisor_timeout",
+  "markers": [
+    "M6_ARM",
+    "M6_CLOSED",
+    "M6_TIMEOUT",
+    "M6_ONCE",
+    "M5_PREVIEW_0",
+    "M6_RC",
+    "M6_CLEAN",
+    "M6_HOLD",
+    "M6_SUPERVISOR_TIMEOUT",
+    "M6_FAILED"
+  ],
+  "elapsed_ms": [
+    1992,
+    12028
+  ],
+  "diskless_checks": [
+    "prelaunch",
+    "hold",
+    "stop"
+  ]
+}

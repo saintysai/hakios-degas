@@ -1,0 +1,115 @@
+{
+  "run": "m3-run-02",
+  "board": "QEMU virt",
+  "display": "ramfb",
+  "firmware": "d2d1228a664adbaed2148c2661e30c930af9bf09f03b6d5aa2a8bbc9cb5cab43",
+  "boot_ready": false,
+  "device_access": false,
+  "full_mu_firmware": false,
+  "xnu_executed": false,
+  "build": {
+    "source_run": "m3-run-01",
+    "upstream": [
+      "result_line",
+      "format_lines",
+      "phone_8gb",
+      "payload_near_the_end",
+      "ends_are_cut",
+      "more_than_the_kernel_takes",
+      "largest_free_range",
+      "longer_descriptors",
+      "nothing_free",
+      "firmware_says_no",
+      "no_low_memory",
+      "forced_base",
+      "up_to_the_payload",
+      "payload_in_the_middle",
+      "ends_in_the_payload",
+      "memory_map_said"
+    ],
+    "checks": 38,
+    "window_sha256": "9fd8aafd7a2a890d070a7bb87ae08933011f3a148da42ce0b6794d7be553738b",
+    "suite_sha256": "6083321535bcd2951eb3e6ab55935dc94a444595bb363c3264c7ac9920e6bd6f",
+    "artifacts": {
+      "parent.efi": "8c5d728eba95734e53969f7970c2720589214053a734764f720c3d5ce51a32d7",
+      "child.efi": "d21901f8706bebd48cc469bcf75041ec75c53a9dad508c5804eb9598a9532c05"
+    }
+  },
+  "control": {
+    "decision": "denied_before_cpu",
+    "nodes": [
+      "null-co"
+    ],
+    "markers": []
+  },
+  "trials": [
+    {
+      "ram_mib": 512,
+      "window_mib": 32,
+      "descriptors": 33,
+      "guest_base_mib": 1440,
+      "nodes_before": [],
+      "nodes_after": [],
+      "markers": [
+        "M2_MU_READY",
+        "M2_DENY_CRC",
+        "M2_DENY_SHORT",
+        "M2_DENY_ENTRY",
+        "M2_DENY_EXTRA",
+        "M2_DENY_LAYOUT",
+        "M3_CLAIM_OK",
+        "M3_DMA_DENIED",
+        "M3_GUARDS_OK",
+        "M3_RELEASED",
+        "M2_XNUP_OK",
+        "M2_MACH_LAYOUT_OK",
+        "M2_TREE_MATCH",
+        "M2_RETURN_OK",
+        "M2_COMPLETE",
+        "M3_DRAW"
+      ],
+      "screen": {
+        "size": [
+          800,
+          600
+        ],
+        "sha256": "6431956ec1cda77220b717c8669c716a5d9fc32bc406b8954bc406e76e7ad918"
+      }
+    },
+    {
+      "ram_mib": 768,
+      "window_mib": 32,
+      "descriptors": 33,
+      "guest_base_mib": 1696,
+      "nodes_before": [],
+      "nodes_after": [],
+      "markers": [
+        "M2_MU_READY",
+        "M2_DENY_CRC",
+        "M2_DENY_SHORT",
+        "M2_DENY_ENTRY",
+        "M2_DENY_EXTRA",
+        "M2_DENY_LAYOUT",
+        "M3_CLAIM_OK",
+        "M3_DMA_DENIED",
+        "M3_GUARDS_OK",
+        "M3_RELEASED",
+        "M2_XNUP_OK",
+        "M2_MACH_LAYOUT_OK",
+        "M2_TREE_MATCH",
+        "M2_RETURN_OK",
+        "M2_COMPLETE",
+        "M3_DRAW"
+      ]
+    }
+  ],
+  "sources": {
+    "tools/m3_checked.py": "bec2edc59519d8929cbc61cfdc38640bb171ffc2f32e0fa80df8a6e15597d4e8",
+    "tools/m3_lab.py": "0bb50599d7ee8aeeaf03f51e029d61e443dad9748325579863488b426babae84",
+    "experiments/m3/client.c": "32e8d282882a062c96bb7c0ce7e02570d407f879445f86b57c5b1f8f6185d8d6",
+    "experiments/m3/console.c": "1fc249400761f09b4512c1f2e1252381d44b16f04175113c9fa284867db2d02f",
+    "experiments/m3/host_checks.c": "5a4526f36df77cc40f0bf1659a85cd47612b03c36adbaccb04696aed43d24f6f",
+    "experiments/m3/policy.h": "919a34ccf5f2a964a3918195752f79f69a9af49082823a7088559ac3839ef7b3",
+    "experiments/m3/probe.c": "162071b4a9a1c4ec08324cb0a06a7c798628248b64f195eaa4d91a274f0b5789"
+  }
+}

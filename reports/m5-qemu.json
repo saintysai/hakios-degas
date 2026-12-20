@@ -1,0 +1,118 @@
+{
+  "run": "m5-run-01",
+  "board": "QEMU virt",
+  "firmware": "d2d1228a664adbaed2148c2661e30c930af9bf09f03b6d5aa2a8bbc9cb5cab43",
+  "boot_ready": false,
+  "device_access": false,
+  "xnu_executed": false,
+  "android_executed": false,
+  "full_mu_firmware": false,
+  "previous_efi": "a5836c915d87f5b0cc6d0c1c96efdc83ea438e5d26d791864a9c6475d62bc67e",
+  "artifacts": {
+    "preview.efi": "fe84df5fda01c3a1e8099cb6b801cf415ad33aff1b3bd23f7e8f67b4e85e39d0",
+    "return.efi": "4121e1a36bf5598729e3e0d6623d796f3b7f72e6950423dd226ddf939a7fcc0f",
+    "preview.inc": "1d3fb2a318f55c4c44b30c5f009464e61757867bc4ac25693fd47822264dfde9"
+  },
+  "control": {
+    "decision": "denied_before_cpu",
+    "nodes": [
+      "null-co"
+    ],
+    "markers": []
+  },
+  "trials": [
+    {
+      "ram_mib": 512,
+      "cases": [
+        "CRC_ERROR",
+        "BAD_BUFFER_SIZE",
+        "COMPROMISED_DATA",
+        "LOAD_ERROR",
+        "ABORTED",
+        "SUCCESS"
+      ],
+      "pages_claimed": 4,
+      "pages_released": 4,
+      "recovered": 5,
+      "preview_returns": 6,
+      "denied_keys": 7,
+      "initial_mib": 1344,
+      "retry_mib": 1280,
+      "expected_m4_error": 9,
+      "clean_returns": 6,
+      "tree_bytes": 352,
+      "tree_crc": 68124396,
+      "args_page_crc": 3776322780,
+      "layout_crc": 3269849773,
+      "layout_bytes": 114688,
+      "frames": {
+        "recovery": {
+          "size": [
+            800,
+            600
+          ],
+          "sha256": "4d39c40e310c0a6ec7b447d7646d7ddb2142cb07cc7c017e16c8e9ab6919229e"
+        },
+        "retry": {
+          "size": [
+            800,
+            600
+          ],
+          "sha256": "e4bbb83dabc6edf3396137540a70cede6a78e017b455f7da9731546994e0550f"
+        }
+      },
+      "diskless_checks": [
+        "prelaunch",
+        "manual",
+        "case1",
+        "case2",
+        "case3",
+        "case4",
+        "recovery",
+        "retry"
+      ]
+    },
+    {
+      "ram_mib": 768,
+      "cases": [
+        "CRC_ERROR",
+        "BAD_BUFFER_SIZE",
+        "COMPROMISED_DATA",
+        "LOAD_ERROR",
+        "ABORTED",
+        "SUCCESS"
+      ],
+      "pages_claimed": 8,
+      "pages_released": 8,
+      "recovered": 5,
+      "preview_returns": 6,
+      "denied_keys": 7,
+      "initial_mib": 1600,
+      "retry_mib": 1536,
+      "expected_m4_error": 9,
+      "clean_returns": 6,
+      "tree_bytes": 352,
+      "tree_crc": 58102723,
+      "args_page_crc": 675397169,
+      "layout_crc": 1080900273,
+      "layout_bytes": 114688,
+      "diskless_checks": [
+        "prelaunch",
+        "manual",
+        "case1",
+        "case2",
+        "case3",
+        "case4",
+        "recovery",
+        "retry"
+      ]
+    }
+  ],
+  "sources": {
+    "tools/m5_lab.py": "c05044fe67404d49e6a41ba21990887a296cd51034325cf9ede2b855b640ea5a",
+    "tools/m5_trace.py": "4b12871e53bafb4d9c74810cf786d9059abebba915fdb4c881ac95e33b025848",
+    "experiments/m5/return.c": "4e746fafe6355427317a0abe66ac6c9d7b644f8a4db190e29c8addc9983b463e",
+    "experiments/m5/pressure.h": "2e2af9be6a851c5e2665d5c4a0f57c30073a3d0c636be18bfb5a3cd90cf15262",
+    "experiments/m5/preview.c": "6ea583eb79bb665b9f15cb4730e54956394fe2efd84f2ed3c41545a5619b9b54"
+  }
+}

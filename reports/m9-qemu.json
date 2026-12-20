@@ -1,0 +1,122 @@
+{
+  "run": "m9-run-01",
+  "board": "QEMU virt",
+  "firmware": "d2d1228a664adbaed2148c2661e30c930af9bf09f03b6d5aa2a8bbc9cb5cab43",
+  "device_access": false,
+  "android_executed": false,
+  "xnu_executed": false,
+  "full_mu_firmware": false,
+  "live_dtb": false,
+  "boot_ready": false,
+  "libfdt": "cfff805481bdea27f900c32698171286542b8d3c",
+  "lab_guid": "8b4c9d21-7e42-4a19-913e-5c8420d81a08",
+  "preview": "fe84df5fda01c3a1e8099cb6b801cf415ad33aff1b3bd23f7e8f67b4e85e39d0",
+  "consumer": "5f08f6b7321b65c2f9e1e7ef54443faab7e329039ce877fd2fffe0f9ea323cc9",
+  "artifacts": {
+    "chooser.efi": "8c45770ca0e48998f3df6192d23221c68ba427fd5865eb42f4050a581d0b30a6"
+  },
+  "sources": {
+    "tools/m9_lab.py": "4010230be0c73788ff64ff828bfc9fd5cf3deceb1008f9323dbbc0bf8cbe5fc6",
+    "tools/m9_model.py": "3e225540b3c5e0fee5bb2700a79a713728709ef10cd0a4b96132a1386fbe99e6",
+    "experiments/m9/chooser.c": "88aef54c422d2efb1e269dcbec31e88ff5aba4348c93defdc6369dc43badeba8"
+  },
+  "control": {
+    "decision": "denied_before_cpu",
+    "nodes": [
+      "null-co"
+    ],
+    "markers": []
+  },
+  "trials": [
+    {
+      "ram_mib": 512,
+      "init_table_entries": 9,
+      "lab_installs": 3,
+      "stale_retired": 3,
+      "scenarios": {
+        "timeout_android": "android_preview_returned",
+        "hakios_invalid_dtb": "blocked_preinstall",
+        "hakios_abort_fallback": "aborted_and_fallback_ok",
+        "hakios_retry_success": "hakios_dtb_rx_ok",
+        "manual_android": "manual_android_ok",
+        "double_fault_guard": "double_fault_recovered"
+      },
+      "elapsed_ms": [
+        1995,
+        244,
+        27,
+        27,
+        27,
+        21
+      ],
+      "hold_ms": [
+        11,
+        10,
+        2312,
+        21,
+        10,
+        2321
+      ],
+      "frame": {
+        "size": [
+          800,
+          600
+        ],
+        "sha256": "651cec0e964a757fa11c4b43e8d4fb23dbf4783c3d8d220d5280bd1b23219828"
+      },
+      "serial": "2eb4e8e90a45375f2866504677853d27f260e955515d8733d1303238810c7e78",
+      "diskless_checks": [
+        "prelaunch",
+        "timeout_android",
+        "hakios_invalid_dtb",
+        "hakios_abort_fallback",
+        "hakios_retry_success",
+        "manual_android",
+        "double_fault_guard",
+        "summary"
+      ]
+    },
+    {
+      "ram_mib": 768,
+      "init_table_entries": 9,
+      "lab_installs": 3,
+      "stale_retired": 3,
+      "scenarios": {
+        "timeout_android": "android_preview_returned",
+        "hakios_invalid_dtb": "blocked_preinstall",
+        "hakios_abort_fallback": "aborted_and_fallback_ok",
+        "hakios_retry_success": "hakios_dtb_rx_ok",
+        "manual_android": "manual_android_ok",
+        "double_fault_guard": "double_fault_recovered"
+      },
+      "elapsed_ms": [
+        1995,
+        242,
+        23,
+        19,
+        26,
+        20
+      ],
+      "hold_ms": [
+        23,
+        10,
+        2322,
+        21,
+        11,
+        2322
+      ],
+      "frame": null,
+      "serial": "2eb4e8e90a45375f2866504677853d27f260e955515d8733d1303238810c7e78",
+      "diskless_checks": [
+        "prelaunch",
+        "timeout_android",
+        "hakios_invalid_dtb",
+        "hakios_abort_fallback",
+        "hakios_retry_success",
+        "manual_android",
+        "double_fault_guard",
+        "summary"
+      ]
+    }
+  ]
+}

@@ -1,0 +1,29 @@
+{
+  "boot_ready": false,
+  "capacities": [
+    338,
+    338,
+    338,
+    338,
+    1080,
+    1080,
+    1080,
+    1024
+  ],
+  "cpu_model_group": [
+    4,
+    5,
+    6,
+    7
+  ],
+  "io_base": 201326592,
+  "io_size": 285212672,
+  "max_capacity_group": [
+    4,
+    5,
+    6
+  ],
+  "scope": "schema check only",
+  "uart0_register": 285216768,
+  "uart0_symbol": "/soc/serial@11001000"
+}

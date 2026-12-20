@@ -1,0 +1,31 @@
+/dts-v1/;
+
+// MediaTek Dimensity 8300-Ultra (MT6897) -- Xiaomi 14T (degas) bring-up SoC package.
+// Static hardware facts come from pinned B27 OS306 DTB (reports/os306-static.json, soc/mt6897.toml).
+// No Qualcomm blocks, no unverified clock/regulator writes, no live-unverified framebuffer or RAM carveouts.
+/ {
+	name = "mt6897";
+	description = "MediaTek Dimensity 8300-Ultra (MT6897)";
+
+	platform {
+		// Static OS306 DTB: /interrupt-controller (arm,gic-v3), /cpus (4x A510 + 4x A715), /psci (smc).
+		// io-base / io-size are omitted until loader { } is enabled after live OS306 Stage-2 MMIO + GOP verification.
+		// Schema-derived static candidate span: io-base = <0x0c000000>; io-size = <0x11000000>;
+		// (covers GIC 0x0c400000, UART0 0x11001000, UFS 0x112b0000, Mali 0x13000000, TOPRGU 0x1c00a000).
+		psci = "smc";
+		gic-dist = <0x0c400000>;
+		gic-redist = <0x0c440000>;
+		// Confirm exact OS306 GICR reg size & GICR_TYPER.VLPIS (GICv4 = 0x40000/core -> 0x200000 for 8 cores)
+		// before enabling SMP; uncomment after live readback:
+		// gic-redist-size = <0x200000>;
+		// Optional UART0 (/soc/serial@11001000, mediatek,mt6577-uart) is unmapped in Mu and pads are unverified;
+		// leave unset for no-solder bring-up (ramoops console + GOP). Uncomment only with MT6577 pe_serial patch:
+		// uart = <0x11001000>;
+		// Optional UFS (/soc/ufshci@112b0000) is NOT QCOM UFS; keep commented during zero-storage RAMDisk bring-up.
+		cores = <8>;
+		core-shift = <8>;
+		// Bits 0..3 = cores 0..3 (4x Cortex-A510, capacity 338 -> cluster-type E).
+		// Bits 4..7 clear = cores 4..7 (4x Cortex-A715, capacities 1080/1080/1080/1024 -> cluster-type P).
+		small-cores = <0x0f>;
+	};
+};

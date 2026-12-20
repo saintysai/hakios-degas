@@ -1,0 +1,15 @@
+{
+  "mtk-helio": {
+    "url": "https://github.com/oosexgang/xnu-kernel-mtk-helio.git",
+    "branch": "main",
+    "revision": "fa0e15fe6a991a0ec28157a934103c65b8f86038",
+    "devices": "d27f546e2dca689e647f675d094ea804b2e25be4",
+    "chainboot_sha256": "4d3bf338301d5e240019927414386f90efc20fbf5c38456f067d31476a83a945",
+    "boards_sha256": "11addcfbebf782611e77c37818728886eeca6170be111b5c43c468c62446a6b8"
+  },
+  "darwin27": {
+    "url": "https://github.com/oosexgang/hakios-xnu-kernel.git",
+    "branch": "common",
+    "revision": "e0a081abc507a8856b09576efbfb901dfc7497de"
+  }
+}

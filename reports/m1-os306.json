@@ -1,0 +1,67 @@
+{
+  "scope": "B27 OS306 archived images only",
+  "lk": {
+    "component": "lk only",
+    "method": "anchored static registration heuristic",
+    "direct_labels": 14,
+    "table_labels": 22,
+    "anchors": [
+      "continue",
+      "download:",
+      "erase:",
+      "flash:",
+      "getvar:",
+      "reboot",
+      "reboot-bootloader",
+      "reboot-fastboot",
+      "reboot-recovery",
+      "set_active:"
+    ],
+    "literal_boot": true,
+    "observed_boot_label": false,
+    "runtime_support": "unverified"
+  },
+  "boot_v4": {
+    "version": 4,
+    "kernel_bytes": 16626503,
+    "ramdisk_bytes": 0,
+    "kernel_format": "lz4-legacy"
+  },
+  "init_boot_v4": {
+    "version": 4,
+    "kernel_bytes": 0,
+    "ramdisk_bytes": 3070423,
+    "kernel_format": "none"
+  },
+  "init_ramdisk_marker": "lz4-legacy",
+  "vendor_v4_fragments": [
+    {
+      "offset": 0,
+      "size": 40547530,
+      "type": 1
+    },
+    {
+      "offset": 40547530,
+      "size": 13912500,
+      "type": 2
+    }
+  ],
+  "image_sha256": "ac1b05ffb5cdb75da34ac0f4066a24cb90f95df979466e9bedb0f22c55ba153b",
+  "unpacked_blocks": [
+    8388608,
+    8388608,
+    8388608,
+    8388608,
+    2083328
+  ],
+  "unpacked_bytes": 35637760,
+  "arm64_header_bytes_required": 36306944,
+  "kernel_config": {
+    "CONFIG_KEXEC": false,
+    "CONFIG_KEXEC_FILE": false,
+    "CONFIG_BLK_DEV_INITRD": true
+  },
+  "device_access": false,
+  "boot_ready": false,
+  "decision": "No proven partition-free entry on device"
+}

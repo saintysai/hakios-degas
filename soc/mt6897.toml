@@ -1,0 +1,18 @@
+name = "mt6897"
+description = "MediaTek Dimensity 8300-Ultra (partial, OS306 DTB)"
+
+# Static /interrupt-controller, /cpus and /psci only. No guessed I/O map or console.
+[platform]
+gic_dist = 0x0c400000
+gic_redist = 0x0c440000
+cores = 8
+core_shift = 8
+big_cores = [4, 5, 6, 7]
+psci = "smc"
+
+# First reg of the matching DT node, never an instruction to enable the driver.
+[blocks]
+gpio = 0x10005000
+topckgen = 0x10000000
+mali = 0x13000000
+toprgu = 0x1c00a000
