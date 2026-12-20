@@ -86,8 +86,10 @@ _Static_assert(offsetof(struct boot_args, memSizeActual) == 1144, "memSizeActual
 #define MT6897_GICD_SIZE         0x00040000ULL
 #define MT6897_GICR_OFF          0x00440000ULL /* 0x0c440000 */
 #define MT6897_GICR_SIZE         0x00200000ULL /* 2 MiB: covers 8 cores at 128K or 256K VLPIS stride */
-#define MT6897_RAMOOPS_PA_DEF    0x480af000ULL
-#define MT6897_RAMOOPS_SIZE_DEF  0x00040000ULL
+#define MT6897_RAMOOPS_PA_DEF     0x480af000ULL
+#define MT6897_RAMOOPS_SIZE_DEF   0x00040000ULL
+#define MT6897_PERSIST_PA_DEF     0x137000000ULL
+#define MT6897_PERSIST_SIZE_DEF   0x00100000ULL
 #define MT6897_CPU_COUNT         8u
 #define MT6897_CORE_SHIFT        8u
 #define MT6897_SMALL_CORES_MASK  0x0Fu /* cores 0..3 = A510 (E), cores 4..7 = A715 (P) */
@@ -1478,6 +1480,8 @@ build_degas_adt(
 	uint64_t this_mpidr,
 	uint64_t ramoops_pa,
 	uint64_t ramoops_size,
+	uint64_t persist_pa,
+	uint64_t persist_size,
 	const struct identity_view *id,
 	const char *cmdline
 )
@@ -1551,6 +1555,10 @@ build_degas_adt(
 	if (ramoops_pa != 0 && ramoops_size >= 0x1000ULL) {
 		uint64_t ramoops_prop[2] = { ramoops_pa, ramoops_size };
 		dt_prop(&w, "hakios,ramoops-console", ramoops_prop, sizeof(ramoops_prop));
+	}
+	if (persist_pa != 0 && persist_size >= 0x1000ULL) {
+		uint64_t persist_prop[2] = { persist_pa, persist_size };
+		dt_prop(&w, "hakios,persist-log", persist_prop, sizeof(persist_prop));
 	}
 	{
 		uint64_t epoch = firmware_epoch();
@@ -2077,6 +2085,7 @@ efi_main(efi_handle image, efi_system_table *st)
 	int from_fixed_phys = 0;
 	uint64_t vm_lo = ~0ULL, vm_hi = 0, entry_va = 0;
 	uint64_t ramoops_pa = 0, ramoops_size = 0;
+	uint64_t persist_pa = 0, persist_size = 0;
 
 	if (st == NULL || st->bs == NULL || st->con_out == NULL) {
 		return EFI_ERROR_BIT | 21;
@@ -2119,7 +2128,21 @@ efi_main(efi_handle image, efi_system_table *st)
 	ramoops_size = MT6897_RAMOOPS_SIZE_DEF;
 	(void)find_live_fdt_ramoops(&ramoops_pa, &ramoops_size);
 #endif
-	print("DEGAS_RAMOOPS_CFG pa=%x size=%x\n", ramoops_pa, ramoops_size);
+#if DEGAS_QEMU_TEST
+	{
+		uint64_t p_raw = 0;
+		uint64_t p_sz = 0x40000ULL;
+		if (!EFI_ERROR(BS->allocate_pages(AllocateAnyPages, EfiLoaderData, p_sz >> 12, &p_raw))) {
+			memset((void *)(uintptr_t)p_raw, 0, (size_t)p_sz);
+			persist_pa = p_raw;
+			persist_size = p_sz;
+		}
+	}
+#else
+	persist_pa = MT6897_PERSIST_PA_DEF;
+	persist_size = MT6897_PERSIST_SIZE_DEF;
+#endif
+	print("DEGAS_RAMOOPS_CFG pa=%x size=%x persist=%x+%x\n", ramoops_pa, ramoops_size, persist_pa, persist_size);
 
 	/* 2b. Scan read-only GPT partitions (whole-disk LUN2 UFS or QEMU test disk) */
 	unsigned gpt_n = degas_gpt_scan_efi();
@@ -2150,6 +2173,8 @@ efi_main(efi_handle image, efi_system_table *st)
 		env.fb_h = SCREEN.height;
 		env.ramoops_base = ramoops_pa;
 		env.ramoops_size = ramoops_size;
+		env.persist_base = persist_pa;
+		env.persist_size = persist_size;
 
 		uint64_t push_pa = 0, fw_pa = 0;
 		uint64_t push_pages = (32ULL << 20) >> 12;
@@ -2163,12 +2188,15 @@ efi_main(efi_handle image, efi_system_table *st)
 		env.push_buf = (uint8_t *)(uintptr_t)push_pa;
 		env.push_cap = push_pages << 12;
 
-		uint64_t fw_pages = (8ULL << 20) >> 12;
+		uint64_t fw_pages = (16ULL << 20) >> 12;
 		if (EFI_ERROR(BS->allocate_pages(AllocateAnyPages, EfiLoaderData, fw_pages, &fw_pa))) {
-			fw_pages = (2ULL << 20) >> 12;
+			fw_pages = (8ULL << 20) >> 12;
 			if (EFI_ERROR(BS->allocate_pages(AllocateAnyPages, EfiLoaderData, fw_pages, &fw_pa))) {
-				fw_pa = 0;
-				fw_pages = 0;
+				fw_pages = (2ULL << 20) >> 12;
+				if (EFI_ERROR(BS->allocate_pages(AllocateAnyPages, EfiLoaderData, fw_pages, &fw_pa))) {
+					fw_pa = 0;
+					fw_pages = 0;
+				}
 			}
 		}
 		if (fw_pa != 0) {
@@ -2255,6 +2283,9 @@ efi_main(efi_handle image, efi_system_table *st)
 	}
 	if (ramoops_pa != 0 && ramoops_size != 0) {
 		excls[n_excls++] = (struct excl_span){ ramoops_pa & ~0xFFFULL, (ramoops_pa + ramoops_size + 0xFFFULL) & ~0xFFFULL };
+	}
+	if (persist_pa != 0 && persist_size != 0) {
+		excls[n_excls++] = (struct excl_span){ persist_pa & ~0xFFFULL, (persist_pa + persist_size + 0xFFFULL) & ~0xFFFULL };
 	}
 	excls[n_excls++] = (struct excl_span){ 0x44470000ULL, 0x44480000ULL };
 
@@ -2391,7 +2422,7 @@ efi_main(efi_handle image, efi_system_table *st)
 	memset((void *)(uintptr_t)dt_pa, 0, (size_t)dt_max);
 	uint64_t this_mpidr = READ_SYSREG(MPIDR_EL1) & 0xFFFFFFULL;
 	uint32_t dt_len = build_degas_adt(dt_pa, dt_max, phys_base, rd_pa, rd_size, rd1_pa, rd1_size,
-	    fwpk_pa, fwpk_size, pram_base, this_mpidr, ramoops_pa, ramoops_size, &id, effective_cmd);
+	    fwpk_pa, fwpk_size, pram_base, this_mpidr, ramoops_pa, ramoops_size, persist_pa, persist_size, &id, effective_cmd);
 	if (dt_len < 64u || dt_len > dt_max) {
 		print("DEGAS_FAIL_ADT len=%x\n", (uint64_t)dt_len);
 		return EFI_ERROR_BIT | 2;
@@ -2461,9 +2492,9 @@ efi_main(efi_handle image, efi_system_table *st)
 		    (uint64_t)SCREEN.width, (uint64_t)SCREEN.height);
 	}
 	print("DEGAS_CMDLINE %s\n", ba->commandLine);
-	print("DEGAS_PRE_EBS physBase=%x winSize=%x entry=%x ba=%x dt=%x dtLen=%x pram=%x ramoops=%x+%x fb=%x %dx%d\n",
+	print("DEGAS_PRE_EBS physBase=%x winSize=%x entry=%x ba=%x dt=%x dtLen=%x pram=%x ramoops=%x+%x persist=%x+%x fb=%x %dx%d\n",
 	    phys_base, win_size, entry_pa, ba_pa, dt_pa, (uint64_t)dt_len, pram_base,
-	    ramoops_pa, ramoops_size, ba->video.v_baseAddr, ba->video.v_width, ba->video.v_height);
+	    ramoops_pa, ramoops_size, persist_pa, persist_size, ba->video.v_baseAddr, ba->video.v_width, ba->video.v_height);
 
 	hp.entry_pa = entry_pa;
 	hp.ba_pa = ba_pa;

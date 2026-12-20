@@ -70,6 +70,7 @@ enum {
 };
 void rwm_path_note_pipe(unsigned kind);
 void rwm_path_note_draw(unsigned kind, bool ok, unsigned rt2_fmt);
+void rwm_path_note_run_fail(void);
 bool rwm_path_drain_summary(char *buf, size_t len);
 
 /*
@@ -309,6 +310,7 @@ struct rwm_draw {
 	unsigned has_depth_level_slice;
 	unsigned depth_level;
 	unsigned depth_slice;
+	bool is_path;
 };
 
 /* 0 when it was drawn; -1 with the reason when it was refused before the library was asked (the

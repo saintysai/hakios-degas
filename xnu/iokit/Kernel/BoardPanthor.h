@@ -55,7 +55,10 @@ class HakiosPanthorUserClient : public IOUserClient
 {
 	OSDeclareDefaultStructors(HakiosPanthorUserClient);
 
+	IOLock                      *fStateLock;
 	struct panthor_client_state *fState;
+
+	struct panthor_client_state *retainState(void);
 
 public:
 	virtual bool start(IOService *provider) APPLE_KEXT_OVERRIDE;

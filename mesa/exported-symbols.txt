@@ -28,8 +28,8 @@
 0000000000007dc4 T _rwa_render_clear_mrt
 000000000000ecbc T _rwa_render_constants
 000000000000ed84 T _rwa_render_create
-0000000000013398 T _rwa_render_destroy
-0000000000013870 T _rwa_render_draw
+0000000000013284 T _rwa_render_destroy
+000000000001375c T _rwa_render_draw
 00000000000096b0 T _rwa_sampler_create
 00000000000099ec T _rwa_sampler_destroy
 000000000000d24c T _rwa_submit_profile

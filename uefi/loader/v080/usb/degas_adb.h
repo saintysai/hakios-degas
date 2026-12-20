@@ -85,6 +85,8 @@ struct degas_adb_env {
 	uint64_t ram_win_base, ram_win_size;
 	uint64_t ramoops_base, ramoops_size;
 	const uint8_t *ramoops_ptr;
+	uint64_t persist_base, persist_size;
+	const uint8_t *persist_ptr;
 	char extra_boot_args[256];
 	int start_requested;
 };
@@ -631,6 +633,7 @@ adb_peek_allowed(uint64_t pa, uint64_t bytes)
 		{ 0x1e810000ULL, 0x1e811000ULL },
 		{ 0x1e980000ULL, 0x1e984000ULL },
 		{ 0x40000000ULL, 0x48170000ULL },
+		{ 0x137000000ULL, 0x137100000ULL },
 	};
 	if (bytes == 0 || pa + bytes < pa) return 0;
 	for (unsigned i = 0; i < sizeof(ok) / sizeof(ok[0]); i++) {
@@ -880,23 +883,44 @@ adb_cmd_peek(const char *arg)
 	adb_puts("\n");
 }
 
-static inline uint32_t
-adb_ramoops_rd32(uint64_t base, uint32_t off)
+#define ADB_HKLG_MAGIC 0x474c4b48u
+#define ADB_HKLG_VER   1u
+#define ADB_HKLG_HDR   32u
+
+static inline void
+adb_clean_inv_pa(uint64_t pa, uint64_t len)
 {
-	if (adb_env && adb_env->ramoops_ptr != NULL) {
+#if defined(__aarch64__) && !defined(MTU3_HOST_TEST)
+	uint64_t p = pa & ~63ULL;
+	uint64_t e = pa + len;
+	while (p < e) {
+		__asm__ volatile ("dc civac, %0" :: "r"(p) : "memory");
+		p += 64ULL;
+	}
+	__asm__ volatile ("dsb sy" ::: "memory");
+#else
+	(void)pa;
+	(void)len;
+#endif
+}
+
+static inline uint32_t
+adb_mem_rd32(const uint8_t *ptr, uint64_t base, uint32_t off)
+{
+	if (ptr != NULL) {
 		uint32_t v = 0;
-		memcpy(&v, adb_env->ramoops_ptr + off, 4);
+		memcpy(&v, ptr + off, 4);
 		return v;
 	}
 	return mtu3_pa_rd32(base + (uint64_t)off);
 }
 
 static void
-adb_ramoops_stream_range(uint64_t base, uint32_t off, uint32_t len)
+adb_mem_stream_range(const uint8_t *ptr, uint64_t base, uint32_t off, uint32_t len)
 {
 	if (len == 0) return;
-	if (adb_env && adb_env->ramoops_ptr != NULL) {
-		adb_write_raw(adb_env->ramoops_ptr + off, len);
+	if (ptr != NULL) {
+		adb_write_raw(ptr + off, len);
 		return;
 	}
 	while (len > 0 && adb_cur->theirs != 0 && adb_online) {
@@ -919,24 +943,121 @@ adb_ramoops_stream_range(uint64_t base, uint32_t off, uint32_t len)
 	}
 }
 
-static void
-adb_cmd_ramoops(void)
+static int
+adb_hklg_probe(uint64_t *out_base, uint64_t *out_sz, const uint8_t **out_ptr,
+    uint32_t *out_seq, uint32_t *out_cap, uint32_t *out_start, uint32_t *out_size, uint64_t *out_total)
 {
+	uint64_t pbase = (adb_env && adb_env->persist_base != 0) ? adb_env->persist_base : 0x137000000ULL;
+	uint64_t psz = (adb_env && adb_env->persist_size >= 64ULL) ? adb_env->persist_size : 0x100000ULL;
+	const uint8_t *pptr = adb_env ? adb_env->persist_ptr : NULL;
+	if (psz > 0x400000ULL) psz = 0x400000ULL;
+	if (out_base) *out_base = pbase;
+	if (out_sz) *out_sz = psz;
+	if (out_ptr) *out_ptr = pptr;
+	if (pptr == NULL) {
+		if (!adb_peek_allowed(pbase, psz)) {
+			return 0;
+		}
+		adb_clean_inv_pa(pbase, ADB_HKLG_HDR);
+	}
+	uint32_t magic = adb_mem_rd32(pptr, pbase, 0);
+	uint32_t ver = adb_mem_rd32(pptr, pbase, 4);
+	uint32_t seq = adb_mem_rd32(pptr, pbase, 8);
+	uint32_t cap = adb_mem_rd32(pptr, pbase, 12);
+	uint32_t start = adb_mem_rd32(pptr, pbase, 16);
+	uint32_t size = adb_mem_rd32(pptr, pbase, 20);
+	uint32_t tlo = adb_mem_rd32(pptr, pbase, 24);
+	uint32_t thi = adb_mem_rd32(pptr, pbase, 28);
+	uint32_t max_cap = (uint32_t)(psz - ADB_HKLG_HDR);
+	if (magic != ADB_HKLG_MAGIC || ver != ADB_HKLG_VER || cap == 0 || cap > max_cap) {
+		return 0;
+	}
+	if (size > cap) size = cap;
+	if (start >= cap) start = 0;
+	if (out_seq) *out_seq = seq;
+	if (out_cap) *out_cap = cap;
+	if (out_start) *out_start = start;
+	if (out_size) *out_size = size;
+	if (out_total) *out_total = ((uint64_t)thi << 32) | (uint64_t)tlo;
+	return 1;
+}
+
+static void
+adb_cmd_ramoops(const char *arg)
+{
+	while (arg && *arg == ' ') arg++;
+	int mode = 0; /* 0=auto (HKLG -> DBGC), 1=ring (HKLG), 2=pstore (DBGC), 3=info */
+	if (arg && adb_str_eq(arg, "ring")) mode = 1;
+	else if (arg && adb_str_eq(arg, "pstore")) mode = 2;
+	else if (arg && adb_str_eq(arg, "info")) mode = 3;
+
+	uint64_t pbase = 0, psz = 0, ptotal = 0;
+	const uint8_t *pptr = NULL;
+	uint32_t pseq = 0, pcap = 0, pstart = 0, psize = 0;
+	int hklg_ok = adb_hklg_probe(&pbase, &psz, &pptr, &pseq, &pcap, &pstart, &psize, &ptotal);
+
 	uint64_t base = (adb_env && adb_env->ramoops_base != 0) ? adb_env->ramoops_base : 0x480af000ULL;
 	uint64_t rsz = (adb_env && adb_env->ramoops_size >= 64ULL) ? adb_env->ramoops_size : 0x40000ULL;
+	const uint8_t *rptr = adb_env ? adb_env->ramoops_ptr : NULL;
 	if (rsz > 0x400000ULL) rsz = 0x400000ULL;
-	if (adb_env == NULL || adb_env->ramoops_ptr == NULL) {
-		if (!adb_peek_allowed(base, rsz)) {
-			adb_puts("ramoops address not mapped/allowed: 0x");
-			adb_put_hex(base, 8);
+	int dbgc_allowed = (rptr != NULL) || adb_peek_allowed(base, rsz);
+	uint32_t sig = dbgc_allowed ? adb_mem_rd32(rptr, base, 0) : 0u;
+	uint32_t start = dbgc_allowed ? adb_mem_rd32(rptr, base, 4) : 0u;
+	uint32_t size = dbgc_allowed ? adb_mem_rd32(rptr, base, 8) : 0u;
+	uint32_t cap = (uint32_t)(rsz - 12ULL);
+
+	if (mode == 3) {
+		adb_puts("HKLG ring @0x"); adb_put_hex(pbase, 9);
+		if (hklg_ok) {
+			adb_puts(": VALID boot_seq="); adb_put_dec(pseq);
+			adb_puts(" size="); adb_put_dec(psize);
+			adb_puts("/"); adb_put_dec(pcap);
+			adb_puts(" total="); adb_put_dec(ptotal);
+			adb_puts("\n");
+		} else {
+			adb_puts(": empty/invalid\n");
+		}
+		adb_puts("DBGC pstore @0x"); adb_put_hex(base, 8);
+		if (dbgc_allowed && sig == 0x43474244u) {
+			adb_puts(": VALID size="); adb_put_dec(size > cap ? cap : size);
+			adb_puts("/"); adb_put_dec(cap);
+			adb_puts("\n");
+		} else {
+			adb_puts(": no PRZ magic (sig=0x"); adb_put_hex(sig, 8); adb_puts(")\n");
+		}
+		return;
+	}
+
+	if (mode == 1 || (mode == 0 && hklg_ok && psize > 0)) {
+		if (!hklg_ok) {
+			adb_puts("ramoops ring: no HKLG magic at 0x");
+			adb_put_hex(pbase, 9);
 			adb_puts("\n");
 			return;
 		}
+		if (psize == 0) {
+			adb_puts("ramoops ring: empty (0 bytes)\n");
+			return;
+		}
+		if (pptr == NULL) {
+			adb_clean_inv_pa(pbase + ADB_HKLG_HDR, pcap);
+		}
+		adb_flush();
+		if (psize == pcap && pstart > 0) {
+			adb_mem_stream_range(pptr, pbase, ADB_HKLG_HDR + pstart, pcap - pstart);
+			adb_mem_stream_range(pptr, pbase, ADB_HKLG_HDR, pstart);
+		} else {
+			adb_mem_stream_range(pptr, pbase, ADB_HKLG_HDR, psize);
+		}
+		return;
 	}
-	uint32_t sig = adb_ramoops_rd32(base, 0);
-	uint32_t start = adb_ramoops_rd32(base, 4);
-	uint32_t size = adb_ramoops_rd32(base, 8);
-	uint32_t cap = (uint32_t)(rsz - 12ULL);
+
+	if (!dbgc_allowed) {
+		adb_puts("ramoops address not mapped/allowed: 0x");
+		adb_put_hex(base, 8);
+		adb_puts("\n");
+		return;
+	}
 	if (sig != 0x43474244u) {
 		adb_puts("ramoops: no PRZ magic (sig=0x");
 		adb_put_hex(sig, 8);
@@ -953,10 +1074,10 @@ adb_cmd_ramoops(void)
 	}
 	adb_flush();
 	if (size == cap && start > 0) {
-		adb_ramoops_stream_range(base, 12u + start, cap - start);
-		adb_ramoops_stream_range(base, 12u, start);
+		adb_mem_stream_range(rptr, base, 12u + start, cap - start);
+		adb_mem_stream_range(rptr, base, 12u, start);
 	} else {
-		adb_ramoops_stream_range(base, 12u, size);
+		adb_mem_stream_range(rptr, base, 12u, size);
 	}
 }
 
@@ -979,7 +1100,7 @@ adb_execute(const char *line)
 			"  ls PART [PATH]        list EROFS/ext4/FAT directory on GPT or super partition\n"
 			"  cat PART PATH         read file from EROFS/ext4/FAT (read-only)\n"
 			"  fwpack                show collected Android firmware blobs (FWPK)\n"
-			"  ramoops               dump XNU ramoops ring buffer (adb exec-out ramoops > log.txt)\n"
+			"  ramoops [ring|pstore|info] dump HKLG persistent ring or pstore (adb exec-out ramoops > log.txt)\n"
 			"  peek ADDR [COUNT]     read-only 32-bit MMIO/RAM inspect (mapped ranges only)\n"
 			"  images                show RAM payload pushed via adb push FILE /ram/\n"
 			"  drop                  clear pushed RAM payload\n"
@@ -1043,8 +1164,8 @@ adb_execute(const char *line)
 		adb_cmd_fs(1, line + 4);
 	} else if (adb_str_eq(line, "fwpack")) {
 		adb_cmd_fwpack();
-	} else if (adb_str_eq(line, "ramoops")) {
-		adb_cmd_ramoops();
+	} else if (adb_str_eq(line, "ramoops") || adb_starts_with(line, "ramoops ")) {
+		adb_cmd_ramoops(adb_starts_with(line, "ramoops ") ? line + 8 : "");
 	} else if (adb_starts_with(line, "peek ")) {
 		adb_cmd_peek(line + 5);
 	} else if (adb_str_eq(line, "images")) {

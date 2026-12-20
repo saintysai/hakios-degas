@@ -17,19 +17,19 @@ typedef uint64_t efi_status;
 #define EFI_DEVICE_ERROR       (EFI_ERROR_BIT | 7ULL)
 #define EFI_ERROR(s)           (((s) & EFI_ERROR_BIT) != 0)
 
-#include "../../uefi/loader/v080/fs/volume.h"
-#include "../../uefi/loader/v080/fs/lz4.c"
-#include "../../uefi/loader/v080/fs/super.c"
-#include "../../uefi/loader/v080/fs/slot.c"
-#include "../../uefi/loader/v080/fs/ext4.c"
-#include "../../uefi/loader/v080/fs/erofs.c"
-#include "../../uefi/loader/v080/fs/fsfat.c"
-#include "../../uefi/loader/v080/fs/exfat.c"
-#include "../../uefi/loader/v080/fs/volume.c"
-#include "../../uefi/loader/v080/fs/degas_gpt.h"
-#include "../../uefi/loader/v080/fs/degas_fwpack.h"
-#include "../../uefi/loader/v080/usb/degas_usb.h"
-#include "../../uefi/loader/v080/usb/degas_adb.h"
+#include "../loader/v080/fs/volume.h"
+#include "../loader/v080/fs/lz4.c"
+#include "../loader/v080/fs/super.c"
+#include "../loader/v080/fs/slot.c"
+#include "../loader/v080/fs/ext4.c"
+#include "../loader/v080/fs/erofs.c"
+#include "../loader/v080/fs/fsfat.c"
+#include "../loader/v080/fs/exfat.c"
+#include "../loader/v080/fs/volume.c"
+#include "../loader/v080/fs/degas_gpt.h"
+#include "../loader/v080/fs/degas_fwpack.h"
+#include "../loader/v080/usb/degas_usb.h"
+#include "../loader/v080/usb/degas_adb.h"
 
 /* ---------------- Virtual MT6897 MTU3 Hardware + USB2 Host Simulator ---------------- */
 
@@ -708,6 +708,69 @@ main(int argc, char **argv)
 		free(out);
 		env.ramoops_ptr = NULL;
 		printf("PASS [4b/5] ADB exec:ramoops wrapped PRZ ring & bad-magic guard verified\n");
+	}
+
+	/* 4c. Run 10C persistent HKLG ring: ramoops prefers HKLG, supports ring/pstore/info, falls back to DBGC */
+	{
+		uint8_t rbuf[128], pbuf[256];
+		memset(rbuf, 0, sizeof(rbuf));
+		memset(pbuf, 0, sizeof(pbuf));
+		uint32_t dhdr[3] = { 0x43474244u, 11u, 11u };
+		memcpy(rbuf, dhdr, 12);
+		memcpy(rbuf + 12, "PSTORE_DBGC", 11);
+
+		uint32_t hcap = (uint32_t)(sizeof(pbuf) - 32);
+		uint32_t hhdr[8] = {
+			0x474c4b48u, /* HKLG */
+			1u,          /* version */
+			7u,          /* boot_seq */
+			hcap,        /* cap */
+			16u,         /* start (wrapped) */
+			hcap,        /* size == cap */
+			(uint32_t)(hcap + 16u), /* total_lo */
+			0u           /* total_hi */
+		};
+		memcpy(pbuf, hhdr, 32);
+		memset(pbuf + 32, 'X', hcap);
+		memcpy(pbuf + 32 + 16u, "HKLG_OLD_", 9);
+		memcpy(pbuf + 32 + 0u,  "HKLG_NEW_", 9);
+
+		env.ramoops_base = 0x480af000ULL;
+		env.ramoops_size = sizeof(rbuf);
+		env.ramoops_ptr  = rbuf;
+		env.persist_base = 0x137000000ULL;
+		env.persist_size = sizeof(pbuf);
+		env.persist_ptr  = pbuf;
+
+		run_adb_one_cmd(37, "exec:ramoops", &out, &olen);
+		assert(olen == hcap);
+		assert(memcmp(out, "HKLG_OLD_", 9) == 0);
+		assert(memcmp(out + (hcap - 16u), "HKLG_NEW_", 9) == 0);
+		free(out);
+
+		run_adb_one_cmd(38, "exec:ramoops ring", &out, &olen);
+		assert(olen == hcap && memcmp(out, "HKLG_OLD_", 9) == 0);
+		free(out);
+
+		run_adb_one_cmd(39, "exec:ramoops pstore", &out, &olen);
+		assert(olen == 11 && memcmp(out, "PSTORE_DBGC", 11) == 0);
+		free(out);
+
+		run_adb_one_cmd(40, "shell:ramoops info", &out, &olen);
+		assert(strstr((char *)out, "HKLG") != NULL);
+		assert(strstr((char *)out, "seq=7") != NULL || strstr((char *)out, "boot_seq=7") != NULL);
+		assert(strstr((char *)out, "DBGC") != NULL || strstr((char *)out, "pstore") != NULL);
+		free(out);
+
+		hhdr[0] = 0x0u;
+		memcpy(pbuf, hhdr, 32);
+		run_adb_one_cmd(41, "exec:ramoops", &out, &olen);
+		assert(olen == 11 && memcmp(out, "PSTORE_DBGC", 11) == 0);
+		free(out);
+
+		env.ramoops_ptr = NULL;
+		env.persist_ptr = NULL;
+		printf("PASS [4c/5] Run 10C HKLG persist-log (wrapped ring, ring/pstore/info, DBGC fallback) verified\n");
 	}
 
 	/* 5. start command & clean USB shutdown */

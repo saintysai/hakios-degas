@@ -577,7 +577,7 @@ gpu_param(io_connect_t gpu, uint32_t which, uint64_t *value)
 	struct rwa_render_info _info;
 	uint64_t _uniqueIdentifier;
 	BOOL _isPathPipeline;
-	char _pathName[32];
+	char _pathName[128];
 }
 - (struct rwa_render *)render;
 - (BOOL)hakiosIsPathPipeline;
@@ -2241,7 +2241,7 @@ rw_is_ca_draw_label(NSString *label)
 		    (vert_cstr != NULL && strstr(vert_cstr, "path_") != NULL) ||
 		    (frag_cstr != NULL && strstr(frag_cstr, "path_") != NULL)) {
 			is_path_pipe = YES;
-			const char *kname = frag_cstr ? frag_cstr : (vert_cstr ? vert_cstr : label);
+			const char *kname = (frag_cstr && strstr(frag_cstr, "path_")) ? frag_cstr : ((vert_cstr && strstr(vert_cstr, "path_")) ? vert_cstr : ((label && strstr(label, "path_")) ? label : (frag_cstr ? frag_cstr : (vert_cstr ? vert_cstr : label))));
 			const unsigned pkind = rw_path_kind(kname);
 			rwm_path_note_pipe(pkind);
 			static unsigned path_pipe_kind_logs[RWM_PATH_KIND_COUNT];
@@ -2273,9 +2273,9 @@ rw_is_ca_draw_label(NSString *label)
 								   info:&info
 							     descriptor:descriptor];
 	if (pl_out != nil && is_path_pipe) {
-		const char *pname = (fragment != nil && [[fragment name] UTF8String] != NULL)
-		    ? [[fragment name] UTF8String]
-		    : ((vertex != nil && [[vertex name] UTF8String] != NULL) ? [[vertex name] UTF8String] : label);
+		const char *fc = (fragment != nil) ? [[fragment name] UTF8String] : NULL;
+		const char *vc = (vertex != nil) ? [[vertex name] UTF8String] : NULL;
+		const char *pname = (fc && strstr(fc, "path_")) ? fc : ((vc && strstr(vc, "path_")) ? vc : ((label && strstr(label, "path_")) ? label : (fc ? fc : (vc ? vc : label))));
 		[pl_out hakiosSetPathPipeline:YES name:pname];
 	}
 	return pl_out;
@@ -4308,7 +4308,7 @@ rw_compose_swizzle_ch(MTLTextureSwizzleChannels parent, MTLTextureSwizzle ch)
 	if (name != NULL) {
 		strlcpy(_pathName, name, sizeof(_pathName));
 	} else {
-		_pathName[0] = ' ';
+		_pathName[0] = '\0';
 	}
 }
 - (BOOL)writesDepth           { return _info.fragment_writes_depth != 0; }
@@ -5738,6 +5738,7 @@ rw_completions_queue(void)
 
 	const bool recorded_ok = rwm_render_draw(&_state, &call, &work->core);
 	if (_state.pipeline != nil && [(HakiosMetalRenderPipeline *)_state.pipeline hakiosIsPathPipeline]) {
+		work->core.draw.is_path = true;
 		const char *pname = [(HakiosMetalRenderPipeline *)_state.pipeline hakiosPathName];
 		const unsigned pkind = rw_path_kind(pname);
 		const unsigned rt0_fmt = (_state.color_count > 0 && _state.color[0].core != NULL)

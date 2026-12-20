@@ -33,6 +33,7 @@ extern "C" {
 
 /* struct mtk_panthor_backend_ops.flags bits */
 #define MTK_PANTHOR_OPS_FLAG_ASYNC_SUBMIT     (1U << 0)
+#define MTK_PANTHOR_OPS_FLAG_BATCH_VM_FLUSH   (1U << 1)
 
 /* Backend return status codes (mapped to IOReturn by BoardPanthor.cpp) */
 enum mtk_panthor_status {
@@ -68,13 +69,22 @@ struct mtk_panthor_bo_backing {
 	bool      read_only;
 };
 
+#define MTK_PANTHOR_VM_BIND_OP_FLUSH_RANGE  0x100U
+#define MTK_PANTHOR_VM_BIND_BATCH_NO_FLUSH  (1U << 0)
+#define MTK_PANTHOR_VM_BIND_BATCH_FLUSH_MEM (1U << 1)
+
+#define MTK_PANTHOR_VM_BIND_OP_FLUSH_RANGE  0x100U
+#define MTK_PANTHOR_VM_BIND_BATCH_NO_FLUSH  (1U << 0)
+#define MTK_PANTHOR_VM_BIND_BATCH_FLUSH_MEM (1U << 1)
+
 struct mtk_panthor_vm_bind_req {
-	uint32_t                             op_type;   /* DRM_PANTHOR_VM_BIND_OP_TYPE_* */
-	uint32_t                             map_flags; /* low 28-bit MAP_* flags */
+	uint32_t                             op_type;     /* DRM_PANTHOR_VM_BIND_OP_TYPE_* or FLUSH_RANGE */
+	uint32_t                             map_flags;   /* DRM_PANTHOR_VM_BIND_OP_MAP_* */
 	uint64_t                             va;
 	uint64_t                             size;
 	uint64_t                             bo_offset;
-	const struct mtk_panthor_bo_backing *bo;        /* NULL for UNMAP / SPARSE / SYNC_ONLY */
+	const struct mtk_panthor_bo_backing *bo;          /* NULL for UNMAP / SPARSE / SYNC_ONLY / FLUSH_RANGE */
+	uint32_t                             batch_flags; /* MTK_PANTHOR_VM_BIND_BATCH_* */
 };
 
 struct mtk_panthor_group_create_req {

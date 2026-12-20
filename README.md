@@ -9,7 +9,7 @@ Experimental port of Apple's open-source **XNU 12377.121.6 (Darwin 27)** kernel 
 
 ---
 
-## Current Status (Run 10B)
+## Current Status (Run 10C)
 
 Booting all the way into **iOS 27.2 SpringBoard + Liquid Glass** on real Xiaomi 14T hardware via **Slot B (`boot_b`)**, while keeping Slot A (Android / HyperOS / ColorOS) and LK untouched.
 
@@ -18,22 +18,23 @@ Booting all the way into **iOS 27.2 SpringBoard + Liquid Glass** on real Xiaomi 
 | Subsystem | Status | Notes |
 | --- | --- | --- |
 | **Boot Chain (LK -> Project Mu UEFI -> XNU)** | Working | Android boot header v4 (`pack_degas_v4.py`), `degas_boot_stub.S`, `SILICIUM_UEFI_HAKIOS` + `degas_xnu_loader.efi` |
-| **UEFI ADB & On-Device Firmware Reader** | Working | Native MT6897 **MTU3 USB** ADB shell/push/pull inside UEFI (`uefi/loader/v080/usb/`) + read-only EROFS/Ext4 Android partition reader (`uefi/loader/v080/fs/`) |
+| **UEFI ADB & On-Device Firmware Reader** | Working | Native MT6897 **MTU3 USB** ADB shell/push/pull inside UEFI (`uefi/loader/v080/usb/`), read-only EROFS/Ext4 Android partition reader (`uefi/loader/v080/fs/`) with 16 MiB `fs_work` and priority-sorted `FWPK` (`soc7_0_ram_wmmcu_*`, `soc7_0_patch_*`, GPU/Wi-Fi blobs ahead of `>1 MiB` BT blobs), and persistent `HKLG` console log (`0x137000000 + 1 MiB`) immune to LK `expdb`/`pstore` restore |
 | **Display (`CSOT panel36` 1220x2712)** | Working | Inherited LK framebuffer (`0xFCC2F000`), write-combining (`fb_nc=1`), row-wise dirty-skip shadow (`fb_dirty=1`) across both `fBackBuffer` (`bl_backend=soft`) and direct paths, plus RO MT6897 DVFSRC telemetry (`0x1c00f000`) |
 | **UFS Storage (`darwin` partition)** | Working | Native MT6897 UFSHCI driver (`mtk_ufs.c`), mounts iOS 27.2 APFS root from UFS |
 | **Touchscreen (`FocalTech FT3683`)** | Working | Native SPI/I2C touch driver (`mtk_ft3683.c`) |
-| **Hardware Buttons & Clean Return** | Working | Volume/Power keys (`mtk_buttons.c`), warm return/quiesce with `ramoops` log persistence |
+| **Hardware Buttons & Clean Return** | Working | Volume/Power keys (`mtk_buttons.c`), warm return/quiesce with dual `DBGC` + `HKLG` (`0x137000000`) persistent log ring (`ramoops`, `ramoops ring`, `ramoops pstore`, `ramoops info`) |
 | **CPUFreq / PMIF** | Working | MT6897 CPU frequency scaling (`mtk_cpufreq.c`) and SPMI/PMIF (`mtk_pmif.c`) |
-| **Mali-G615 MC6 GPU (Panthor CSF)** | Working | GPUEB power/OPP (`1.077 GHz` verified), CSF MCU firmware boot, 48-bit LPAE MMU, Panthor UAPI (`BoardPanthor.cpp`). Run 9G measured 20,660/20,660 completed GPU jobs with 0 MMU/CS faults and ~48 fps average; Run 9I/10B adds `VM_BIND` / `0x46` spin/backoff/stack-buffer/BO-cache latency fixes |
-| **Metal + AIR -> Panfrost Valhall v11** | Working (10B CC fixes) | Mesa 26.2.5 Panfrost v11 + AIR-to-NIR (`mesa/overlay/src/compiler/air/`) + `HakiosMetal.bundle` (`metal/`). Run 10B fixes Panfrost sparse-MRT tilebuffer aliasing (`pan_desc.c:1008`), Metal `[0,1]` Z clipping (`clip_halfz=1`), early-error function-constant clearing, `rw_clean_texture_usage` `0x17` mask, `storageMode` retention, and per-kind `path_summary` diagnostics |
-| **Wi-Fi (`MT6637` Connac 2.x `soc7_0`)** | Phase 2 (WFSYS bring-up) | `mtk_conninfra.{h,c}` supports `mtk_wifi=1` (default Phase 1 ConnInfra + EL3 ATF `0xc2000534` A-die `0x66378a01`), `mtk_wifi=2` (Phase 2 RO MT6368 `VCN33_2` + EMI preload audit), and `mtk_wifi=3` (active WFSYS bring-up `0x5746` -> WF-M1/M2 `0x1D1E`/M3 `BN0_LPCTL DRV_OWN` + WFDMA telemetry with mandatory full reverse unwind). Full `en0` TX/RX data path is planned for Phase 3 |
+| **Mali-G615 MC6 GPU (Panthor CSF)** | Working (10C 60 FPS overhaul) | GPUEB power/OPP (`1.077 GHz` verified), CSF MCU firmware boot, 48-bit LPAE MMU, Panthor UAPI (`BoardPanthor.cpp`). Run 10C disables XNU single-threaded `IOUserClient` default locking (replaced by fine-grained `fStateLock` + atomic `uc_refs`), implements true async `DRM_PANTHOR_VM_BIND_ASYNC` (`0x43`) with deferred unmaps and targeted overlap drain, coalesces multi-op `VM_BIND` into 1 hardware MMU flush per batch, and eliminates the unconditional `wb_bos_head` cache-flush storm on `GROUP_SUBMIT` (`0x49`) and `HAKIOS_WAIT` (`0x7d`) |
+| **Metal + AIR -> Panfrost Valhall v11** | Working (10C CC R32F fix) | Mesa 26.2.5 Panfrost v11 + AIR-to-NIR (`mesa/overlay/src/compiler/air/`) + `HakiosMetal.bundle` (`metal/`). Run 10C fixes Valhall v11 `R32_FLOAT` (`MTLPixelFormatR32Float = 55`) blend-shader `num_comps` (`pan_blend.c:989`, `0x00020019` instead of `0x00020001`), removes EL0 `mrs ctr_el0` traps on Darwin (`cache_ops_aarch64.c`), adds per-batch `WB_MMAP` sync (`pan_csf.c`), and expands `HakiosMetal` path diagnostics (`_pathName[128]`, `rfail=%u`, cumulative blend-shader totals) |
+| **Wi-Fi (`MT6637` Connac 2.x `soc7_0`)** | Phase 2 (WFSYS bring-up + FWPK readiness) | `mtk_conninfra.{h,c}` supports `mtk_wifi=1` (default Phase 1 ConnInfra + EL3 ATF `0xc2000534` A-die `0x66378a01`), `mtk_wifi=2` (Phase 2 RO MT6368 `VCN33_2` + EMI preload audit), and `mtk_wifi=3` (active WFSYS bring-up `0x5746` -> WF-M1/M2 `0x1D1E`/M3 `BN0_LPCTL DRV_OWN` + WFDMA telemetry with mandatory full reverse unwind). Run 10C adds `soc7_0_ram_wmmcu_*` + `soc7_0_patch_*` + priority-sorted FWPK packing and 16 MiB UEFI `fs_work` |
 | **Bluetooth / Audio / Modem / Camera** | Not started | Planned after Wi-Fi Phase 3 |
 
-### Run 10B Highlights & Known Issues
+### Run 10C Highlights & Known Issues
 
-- **Control Center `CAShapeLayer` icons (Run 10B fix, pending hardware verification):** Fixed three root causes behind hollow vector icons: Panfrost `pan_emit_rt` sparse-MRT dummy RT tilebuffer aliasing (`RT0=BGRA8, RT1=NULL, RT2=R16F`), Metal `rw_clean_texture_usage` leaking internal bit `0x8` into `rwa_texture_create`, and `HakiosMetalTexture` dropping `storageMode` / stale thread-local function constants on early `rwa_render_create` errors. Added per-kind `path_summary` counters and deduped `ignored_setter` telemetry.
-- **UI frame pacing & display bandwidth (Run 9I + Run 10B, pending hardware verification):** Bundles Run 9I Mali scheduler/BO-cache/spin-backoff optimizations with Run 10B `fb_dirty=1` row-wise dirty-skip framebuffer flushing (active on degas `bl_backend=soft`) and RO DVFSRC telemetry.
-- **Wi-Fi data plane (`en0`):** Phase 1 (`mtk_wifi=1`) and Phase 2 WFSYS bring-up (`mtk_wifi=2`/`3`) are implemented and verified across 21 host ASan/UBSan suites; 802.11 management/data rings and Darwin `en0` interface binding remain for Phase 3.
+- **60 FPS GPU & Panthor pipeline (Run 10C):** Removed `IOUserClient` single-thread serialization on `HakiosPanthorUserClient`, implemented true async `VM_BIND` (`0x43`) with deferred unmaps and non-blocking `WAIT`/race-free `SIGNAL`, added batch MMU flush coalescing (`MTK_PANTHOR_OPS_FLAG_BATCH_VM_FLUSH`), and replaced the per-submit/per-wait `wb_bos_head` flush storm with per-batch `batch->bos` `BO_SYNC` + `wb_gpu_written` tracking (0 flushes on `0x7d` for read-only UI frames). Verified across 738/738 `BoardPanthor` ASan/UBSan/LSan host assertions.
+- **Control Center hollow `CAShapeLayer` icons (Run 10C):** Fixed `pan_blend_get_internal_desc_v11()` setting `num_comps = desc->nr_channels` (`1`) instead of `4` for `PIPE_FORMAT_R32_FLOAT` (`MTLPixelFormatR32Float = 55`, QuartzCore `_lpf` path winding shaders), which produced invalid Valhall v11 `BLEND` descriptor word0 `0x00020001` instead of `0x00020019`. Verified in `mesa/tests/test_path_rect_10c.c` (both `R16_FLOAT` and `R32_FLOAT` sparse MRT renders) and 13/13 `HakiosMetal` ASan/UBSan/LSan suites.
+- **Persistent boot log immune to LK `expdb`/`pstore` restore (Run 10C):** Added a secondary 1 MiB `HKLG` ring buffer at fixed high DRAM PA `0x137000000` (above 4 GiB, inside Mu UEFI `RAM candidate 14`, zero overlap with all 51 LK reserved regions) mirrored on every `ramoops_console_putc`, published via `/chosen/hakios,persist-log`, and auto-selected by UEFI ADB `ramoops` (with `ramoops ring`, `ramoops pstore`, `ramoops info`, and automatic `DBGC` fallback). Verified byte-for-byte identical to `DBGC` across all 38/38 QEMU proof gates.
+- **Wi-Fi data plane (`en0`):** Phase 1 (`mtk_wifi=1`), Phase 2 WFSYS bring-up (`mtk_wifi=2`/`3`), and Run 10C FWPK priority packing (`soc7_0_ram_wmmcu_*`, `soc7_0_patch_*`) are verified across 21 `mtk_conninfra` + `test_gpt_fwpack` ASan/UBSan suites; 802.11 management/data rings and Darwin `en0` interface binding remain for Phase 3.
 
 ---
 
@@ -68,8 +69,8 @@ hakios-degas/
 ├── xnu/
 │   ├── bsd/dev/board/                     # MT6897 kernel drivers (Mali CSF/MMU/Sched, ConnInfra, UFS, FT3683, CPUFreq, PMIF, Buttons)
 │   ├── iokit/Kernel/                      # BoardPanthor IOKit user client & Panthor UAPI headers
-│   ├── host-tests/                        # Host ASan/UBSan test suites (mtk_conninfra, mtu3_adb, EROFS/Ext4, GPT fwpack)
-│   └── qemu-proof/                        # 37-gate automated QEMU verification harness
+│   ├── host-tests/                        # Host ASan/UBSan test suites (BoardPanthor, mtk_conninfra, mtu3_adb, EROFS/Ext4, GPT fwpack)
+│   └── qemu-proof/                        # 38-gate automated QEMU verification harness (includes HKLG persist-log gate)
 ├── uefi/
 │   └── loader/                            # degas_xnu_loader.c, handoff.S, v080/fs (EROFS/Ext4/GPT), v080/usb (MTU3 ADB)
 ├── bootimg/                               # degas_boot_stub.S, assemble_degas_hakios.py, pack_degas_v4.py, Stage 0 probe

@@ -2933,6 +2933,11 @@ sched_op_vm_bind(void *ctx, void *vm_handle, const struct mtk_panthor_vm_bind_re
 			return rc;
 		}
 
+		if ((req->batch_flags & MTK_PANTHOR_VM_BIND_BATCH_NO_FLUSH) != 0u) {
+			sched_unlock(sched);
+			return MTK_PANTHOR_OK;
+		}
+
 		/* Activate (or refresh LRU on) AS1..AS7 and perform LOCK -> FLUSH_PT -> UNLOCK */
 		rc = sched_vm_ensure_as_locked(sched, vm, false, NULL);
 		if (rc == MTK_PANTHOR_OK && vm->as_id >= 1) {
@@ -2963,6 +2968,10 @@ sched_op_vm_bind(void *ctx, void *vm_handle, const struct mtk_panthor_vm_bind_re
 			sched_unlock(sched);
 			return sched_mmu_err_to_status(mrc);
 		}
+		if ((req->batch_flags & MTK_PANTHOR_VM_BIND_BATCH_NO_FLUSH) != 0u) {
+			sched_unlock(sched);
+			return MTK_PANTHOR_OK;
+		}
 		if (vm->as_id >= 1 && !sched->quiesced) {
 			mrc = mtk_mali_mmu_flush_region(sched->ops, (uint32_t)vm->as_id,
 			    req->va, req->size, MALI_AS_CMD_FLUSH_MEM, sched->timeout_us);
@@ -2978,6 +2987,40 @@ sched_op_vm_bind(void *ctx, void *vm_handle, const struct mtk_panthor_vm_bind_re
 					rc = sched_mmu_err_to_status(mrc);
 				} else {
 					rc = MTK_PANTHOR_OK;
+				}
+			}
+		}
+		sched_unlock(sched);
+		sched_comp_flush_unlocked(sched, &vm_batch);
+		return rc;
+	}
+
+	if (req->op_type == (uint32_t)MTK_PANTHOR_VM_BIND_OP_FLUSH_RANGE) {
+		uint32_t fcmd = ((req->batch_flags & MTK_PANTHOR_VM_BIND_BATCH_FLUSH_MEM) != 0u)
+		    ? MALI_AS_CMD_FLUSH_MEM : MALI_AS_CMD_FLUSH_PT;
+		if (!sched->quiesced) {
+			if (fcmd == MALI_AS_CMD_FLUSH_PT && !vm->unusable) {
+				rc = sched_vm_ensure_as_locked(sched, vm, false, NULL);
+			}
+			if (rc == MTK_PANTHOR_OK && vm->as_id >= 1) {
+				int mrc = mtk_mali_mmu_flush_region(sched->ops, (uint32_t)vm->as_id,
+				    req->va, req->size, fcmd, sched->timeout_us);
+				if (mrc != MTK_MALI_MMU_OK) {
+					rc = sched_mmu_err_to_status(mrc);
+				}
+			}
+			if (rc == MTK_PANTHOR_ERR_TIMEDOUT && !sched->quiescing && !sched->quiesced) {
+				if (sched_recover_gpu_locked(sched, "vm_bind_batch_mmu_timeout", 0ULL, &vm_batch) == MTK_PANTHOR_OK) {
+					if (fcmd == MALI_AS_CMD_FLUSH_PT && !vm->unusable) {
+						rc = sched_vm_ensure_as_locked(sched, vm, false, NULL);
+					}
+					if (rc == MTK_PANTHOR_OK && vm->as_id >= 1 && !sched->quiesced) {
+						int mrc = mtk_mali_mmu_flush_region(sched->ops, (uint32_t)vm->as_id,
+						    req->va, req->size, fcmd, sched->timeout_us);
+						rc = sched_mmu_err_to_status(mrc);
+					} else if (rc == MTK_PANTHOR_ERR_TIMEDOUT) {
+						rc = MTK_PANTHOR_OK;
+					}
 				}
 			}
 		}
@@ -5047,8 +5090,9 @@ mtk_mali_sched_get_ops(struct mtk_mali_sched *sched,
 	out_ops->ctx = sched;
 	out_ops->flush_id_phys_addr = MTK_PANTHOR_DEGAS_FLUSH_ID_PA;
 	out_ops->flush_id_size = MTK_PANTHOR_FLUSH_ID_PAGE_SIZE;
-	out_ops->flags = (sched != NULL && sched->cfg.async_submit) ?
-	    MTK_PANTHOR_OPS_FLAG_ASYNC_SUBMIT : 0u;
+	out_ops->flags = MTK_PANTHOR_OPS_FLAG_BATCH_VM_FLUSH |
+	    ((sched != NULL && sched->cfg.async_submit) ?
+	    MTK_PANTHOR_OPS_FLAG_ASYNC_SUBMIT : 0u);
 	out_ops->is_ready = sched_op_is_ready;
 	out_ops->dev_query = sched_op_dev_query;
 	out_ops->vm_create = sched_op_vm_create;

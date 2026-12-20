@@ -265,7 +265,42 @@
        if (enabled && !flag)
 --- a/src/gallium/drivers/panfrost/pan_csf.c
 +++ b/src/gallium/drivers/panfrost/pan_csf.c
-@@ -1477,7 +1477,6 @@
+@@ -636,6 +636,23 @@
+        */
+       struct panfrost_bo *bo = pan_lookup_bo(dev, i);
+ 
++#ifdef __APPLE__
++      if (!dev->kmod.dev->props.is_io_coherent &&
++          bo->kmod_bo != NULL &&
++          (bo->kmod_bo->flags & PAN_KMOD_BO_FLAG_WB_MMAP) &&
++          !(bo->kmod_bo->flags & PAN_KMOD_BO_FLAG_IMPORTED) &&
++          bo->ptr.cpu != NULL) {
++         if (flags & PAN_BO_ACCESS_WRITE) {
++            pan_kmod_bo_sync(bo->kmod_bo, 0, bo->kmod_bo->size,
++                             PAN_KMOD_BO_SYNC_CPU_CACHE_FLUSH_AND_INVALIDATE);
++         } else {
++            pan_kmod_queue_bo_map_sync(bo->kmod_bo, 0, bo->ptr.cpu,
++                                       bo->kmod_bo->size,
++                                       PAN_KMOD_BO_SYNC_CPU_CACHE_FLUSH);
++         }
++      }
++#endif
++
+       ret = panthor_kmod_bo_get_sync_point(bo->kmod_bo, &bo_sync_handle,
+                                            &bo_sync_point,
+                                            !(flags & PAN_BO_ACCESS_WRITE));
+@@ -661,6 +678,10 @@
+       util_dynarray_append(syncops, waitop);
+    }
+ 
++#ifdef __APPLE__
++   pan_kmod_flush_bo_map_syncs(dev->kmod.dev);
++#endif
++
+    if (vm_sync_wait_point > 0) {
+       struct drm_panthor_sync_op waitop = {
+          .flags = DRM_PANTHOR_SYNC_OP_WAIT |
+@@ -1477,7 +1498,6 @@
  
     cs_move32_to(b, cs_sr_reg32(b, IDVS, GLOBAL_ATTRIBUTE_OFFSET), 0);
     cs_move32_to(b, cs_sr_reg32(b, IDVS, INSTANCE_OFFSET), 0);
@@ -273,7 +308,7 @@
  
     cs_move64_to(b, cs_sr_reg64(b, IDVS, TILER_CTX), csf_get_tiler_desc(batch));
  
-@@ -1540,6 +1539,28 @@
+@@ -1540,6 +1560,28 @@
  
     struct mali_dcd_flags_0_packed dcd_flags0;
     struct mali_dcd_flags_1_packed dcd_flags1;
@@ -302,7 +337,7 @@
  
     pan_pack(&dcd_flags0, DCD_FLAGS_0, cfg) {
        enum mesa_prim reduced_mode = u_reduced_prim(info->mode);
-@@ -1596,8 +1617,10 @@
+@@ -1596,8 +1638,10 @@
              pan_allow_forward_pixel_to_kill(ctx, fs);
           cfg.allow_forward_pixel_to_be_killed = !fs->info.writes_global;
  
@@ -315,7 +350,7 @@
  
           /* Also use per-sample shading if required by the shader
            */
-@@ -1640,13 +1663,26 @@
+@@ -1640,13 +1684,26 @@
  
        if (fs_required) {
           /* See JM Valhall equivalent code */
@@ -515,7 +550,7 @@
  
        char *res_label =
           panfrost_resource_new_label(so, so->image.props.modifier , NULL);
-@@ -1559,6 +1573,51 @@
+@@ -1559,6 +1573,52 @@
             !(rsrc->bo->flags & PAN_BO_SHARED));
  }
  
@@ -527,7 +562,8 @@
 +                          enum pan_kmod_bo_sync_type type)
 +{
 +   if (!rsrc->bo || !rsrc->bo->kmod_bo ||
-+       !(rsrc->bo->kmod_bo->flags & PAN_KMOD_BO_FLAG_IMPORTED) ||
++       !(rsrc->bo->kmod_bo->flags &
++         (PAN_KMOD_BO_FLAG_IMPORTED | PAN_KMOD_BO_FLAG_WB_MMAP)) ||
 +       dev->kmod.dev->props.is_io_coherent)
 +      return;
 +
@@ -567,7 +603,7 @@
  static void *
  panfrost_ptr_map(struct pipe_context *pctx, struct pipe_resource *resource,
                   unsigned level,
-@@ -1791,6 +1850,12 @@
+@@ -1791,6 +1851,12 @@
        /* By mapping direct-write, we're implicitly already
         * initialized (maybe), so be conservative */
  
@@ -580,7 +616,7 @@
        if (usage & PIPE_MAP_WRITE) {
           BITSET_SET(rsrc->valid.data, level);
           pan_minmax_cache_invalidate(
-@@ -2330,6 +2395,7 @@
+@@ -2330,6 +2396,7 @@
     struct panfrost_resource *prsrc =
        (struct panfrost_resource *)transfer->resource;
     struct panfrost_device *dev = pan_device(pctx->screen);
@@ -588,7 +624,7 @@
  
     if (transfer->usage & PIPE_MAP_WRITE)
        pan_crc_state_invalidate(&prsrc->crc_state);
-@@ -2425,6 +2491,11 @@
+@@ -2425,6 +2492,11 @@
        pan_minmax_cache_invalidate(prsrc->index_cache,
                                    util_format_get_blocksize(prsrc->base.format),
                                    transfer->box.x, transfer->box.width);
@@ -600,6 +636,31 @@
     }
  
     /* Derefence the resource */
+@@ -2439,6 +2511,7 @@
+                           struct pipe_transfer *transfer,
+                           const struct pipe_box *box)
+ {
++   struct panfrost_device *dev = pan_device(pctx->screen);
+    struct panfrost_resource *rsc = pan_resource(transfer->resource);
+ 
+    if (transfer->resource->target == PIPE_BUFFER) {
+@@ -2448,6 +2521,16 @@
+    } else {
+       BITSET_SET(rsc->valid.data, transfer->level);
+    }
++
++   if (transfer->usage & PIPE_MAP_WRITE) {
++      struct pipe_box abs_box = *box;
++      abs_box.x += transfer->box.x;
++      abs_box.y += transfer->box.y;
++      abs_box.z += transfer->box.z;
++      panfrost_sync_imported_bo(dev, rsc, transfer->level, &abs_box,
++                                transfer->layer_stride,
++                                PAN_KMOD_BO_SYNC_CPU_CACHE_FLUSH);
++   }
+ }
+ 
+ static void
 --- a/src/gallium/drivers/panfrost/pan_screen.c
 +++ b/src/gallium/drivers/panfrost/pan_screen.c
 @@ -1144,6 +1144,7 @@
@@ -1868,7 +1929,17 @@
     if (panthor_dev->flush_id == MAP_FAILED) {
        mesa_loge("failed to mmap the LATEST_FLUSH_ID register (err=%d)", errno);
        goto err_free_dev;
-@@ -348,7 +359,11 @@
+@@ -331,6 +342,9 @@
+ 
+    assert(!ret);
+ 
++#ifdef __APPLE__
++   flags |= PAN_KMOD_DEV_FLAG_MMAP_SYNC_THROUGH_KERNEL;
++#endif
+    pan_kmod_dev_init(&panthor_dev->base, fd, flags, drv_info, &panthor_kmod_ops,
+                      allocator);
+    panthor_dev_query_props(panthor_dev);
+@@ -348,7 +362,11 @@
     struct panthor_kmod_dev *panthor_dev =
        container_of(dev, struct panthor_kmod_dev, base);
  
@@ -1880,7 +1951,7 @@
     pan_kmod_dev_cleanup(dev);
     pan_kmod_free(dev->allocator, panthor_dev);
  }
-@@ -476,6 +491,12 @@
+@@ -476,6 +494,12 @@
     }
  
     uint32_t flags = PAN_KMOD_BO_FLAG_IMPORTED;
@@ -1893,7 +1964,7 @@
     if (pan_kmod_driver_version_at_least(&dev->driver, 1, 7)) {
        struct drm_panthor_bo_query_info args = {
           .handle = handle,
-@@ -499,10 +520,15 @@
+@@ -499,10 +523,15 @@
         */
     }
  
@@ -1911,7 +1982,7 @@
     if (ret) {
        mesa_loge("drmSyncobjCreate() failed (err=%d)", errno);
        goto err_free_bo;
-@@ -522,8 +548,12 @@
+@@ -522,8 +551,12 @@
     struct panthor_kmod_bo *panthor_bo =
        container_of(bo, struct panthor_kmod_bo, base);
  
@@ -1924,7 +1995,7 @@
  
     /* If the BO wasn't already shared, we migrate our internal sync points to
      * the dmabuf itself, so implicit sync can work correctly after this point.
-@@ -587,8 +617,12 @@
+@@ -587,8 +620,12 @@
  {
     struct panthor_kmod_bo *panthor_bo =
        container_of(bo, struct panthor_kmod_bo, base);
@@ -1937,7 +2008,7 @@
  
     if (shared) {
        /* If the object is shared, we have to do this export sync-file dance
-@@ -643,13 +677,39 @@
+@@ -643,13 +680,39 @@
           return true;
  
        if (ret != -ETIME)
@@ -1978,7 +2049,7 @@
  panthor_kmod_flush_bo_map_syncs(struct pan_kmod_dev *dev)
  {
     STACK_ARRAY(struct drm_panthor_bo_sync_op, panthor_ops,
-@@ -692,8 +752,12 @@
+@@ -692,8 +755,12 @@
        bo->exclusive_vm
           ? container_of(bo->exclusive_vm, struct panthor_kmod_vm, base)
           : NULL;
@@ -1991,7 +2062,7 @@
  
     if (shared) {
        /* Reconciling explicit/implicit sync again: we need to import the
-@@ -764,8 +828,12 @@
+@@ -764,8 +831,12 @@
  {
     struct panthor_kmod_bo *panthor_bo =
        container_of(bo, struct panthor_kmod_bo, base);
@@ -2004,7 +2075,7 @@
  
     if (shared) {
        /* Explicit/implicit sync reconciliation point. We need to export
-@@ -1410,6 +1478,7 @@
+@@ -1410,6 +1481,7 @@
     .bo_get_mmap_offset = panthor_kmod_bo_get_mmap_offset,
     .bo_wait = panthor_kmod_bo_wait,
     .flush_bo_map_syncs = panthor_kmod_flush_bo_map_syncs,
@@ -2046,6 +2117,25 @@
     const struct pan_blend_rt_state *rt_state = &state->rts[rt];
     char equation_str[128] = {0};
  
+@@ -976,12 +981,17 @@
+ GENX(pan_blend_get_internal_desc)(enum pipe_format fmt, unsigned rt,
+                                   unsigned force_size, bool dithered)
+ {
++#if PAN_ARCH < 9
+    const struct util_format_description *desc = util_format_description(fmt);
++#endif
+    struct mali_internal_blend_packed res;
+ 
+    pan_pack(&res, INTERNAL_BLEND, cfg) {
+       cfg.mode = MALI_BLEND_MODE_OPAQUE;
+-      cfg.fixed_function.num_comps = desc->nr_channels;
++      /* If we want the conversion to work properly,
++       * num_comps must be set to 4
++       */
++      cfg.fixed_function.num_comps = 4;
+       cfg.fixed_function.rt = rt;
+ 
+ #if PAN_ARCH < 9
 --- a/src/panfrost/lib/pan_desc.c
 +++ b/src/panfrost/lib/pan_desc.c
 @@ -1005,10 +1005,21 @@
@@ -2219,96 +2309,20 @@
  #elif (PAN_ARCH == 12)
  #include "libpan_shaders_v12.h"
  #elif (PAN_ARCH == 13)
---- a/src/panfrost/libpan/meson.build
-+++ b/src/panfrost/libpan/meson.build
-@@ -11,7 +11,7 @@
- 
- idep_libpan_per_arch = {}
- 
--foreach ver : ['4', '5', '6', '7', '9', '10', '12', '13', '14']
-+foreach ver : host_machine.system() == 'darwin' ? ['10', '11'] : ['4', '5', '6', '7', '9', '10', '11', '12', '13', '14']
-   libpan_spv = custom_target(
-     input : libpan_shader_files,
-     output : 'libpan_v' + ver + '.spv',
---- a/src/panfrost/meson.build
-+++ b/src/panfrost/meson.build
-@@ -89,3 +89,29 @@
- if with_tools.contains('panfrost')
-    subdir('tools')
- endif
-+
-+if host_machine.system() != 'darwin'
-+  air2valhall26 = executable(
-+    'air2valhall26',
-+    files('compiler/air2valhall26.c'),
-+    include_directories : [
-+      inc_include,
-+      inc_src,
-+      inc_panfrost,
-+    ],
-+    dependencies : [
-+      dep_m,
-+      idep_air,
-+      idep_nir,
-+      idep_mesautil,
-+      idep_bi_opcodes_h,
-+      libpanfrost_model_dep,
-+      dep_libdrm,
-+    ],
-+    link_with : [
-+      libpanfrost_compiler,
-+      libpanfrost_shared,
-+    ],
-+    build_by_default : false,
-+  )
-+endif
---- a/src/panfrost/model/pan_model.c
-+++ b/src/panfrost/model/pan_model.c
-@@ -99,6 +99,11 @@
-    VALHALL_MODEL(PAN_PROD_ID(10, 12, 4), 4, "G310v5",   "G710", MODEL_ANISO(ALL),  MODEL_TB_SIZES(32768, 16384),
-                                               MODEL_RATES_X(4, 8, 16,  64,  64, 16)),
- 
-+   VALHALL_MODEL(PAN_PROD_ID(11, 8, 3), 0, "G615",   "G715", MODEL_ANISO(ALL),  MODEL_TB_SIZES(32768, 16384),
-+                                              MODEL_RATES_X(4, 8, 16,  64,  64, 16)),
-+   VALHALL_MODEL(PAN_PROD_ID(11, 8, 2), 0, "G615",   "G715", MODEL_ANISO(ALL),  MODEL_TB_SIZES(32768, 16384),
-+                                              MODEL_RATES_X(4, 8, 16,  64,  64, 16)),
-+
-    FIFTHGEN_MODEL(PAN_PROD_ID(12, 8, 0), 4, "G720",  "G720", MODEL_ANISO(ALL),  MODEL_TB_SIZES(65536, 32768),
-                                               MODEL_RATES_X(4, 8, 32,  64, 128, 16)),
-    FIFTHGEN_MODEL(PAN_PROD_ID(13, 8, 0), 4, "G725",  "G725", MODEL_ANISO(ALL),  MODEL_TB_SIZES(65536, 65536),
-@@ -145,5 +150,13 @@
-          return &pan_model_list[i];
-    }
- 
-+   if (pan_arch(gpu_id) == 11) {
-+      for (unsigned i = 0; i < ARRAY_SIZE(pan_model_list); ++i) {
-+         if (pan_model_list[i].gpu_prod_id == gpu_prod_id &&
-+             pan_model_list[i].gpu_variant == 0)
-+            return &pan_model_list[i];
-+      }
-+   }
-+
-    return NULL;
+--- a/src/util/cache_ops_aarch64.c
++++ b/src/util/cache_ops_aarch64.c
+@@ -29,9 +29,14 @@
+ static uint32_t
+ get_ctr_el0(void)
+ {
++#ifdef __APPLE__
++   /* XNU EL1 clears SCTLR_EL1.UCT; Cortex-A510/A715 CWG & DminLine are 64 B (4 << 4). */
++   return (4u << 24) | (4u << 16);
++#else
+    uint32_t ctr_el0;
+    __asm("mrs\t%x0, ctr_el0" : "=r"(ctr_el0));
+    return ctr_el0;
++#endif
  }
---- a/src/util/u_endian.h
-+++ b/src/util/u_endian.h
-@@ -27,7 +27,7 @@
- #ifndef U_ENDIAN_H
- #define U_ENDIAN_H
  
--#ifdef HAVE_ENDIAN_H
-+#if defined(HAVE_ENDIAN_H) && !defined(__APPLE__)
- #include <endian.h>
- 
- /* glibc */
---- a/src/util/u_sync_provider.h
-+++ b/src/util/u_sync_provider.h
-@@ -37,7 +37,7 @@
-    struct util_sync_provider * (*clone)(struct util_sync_provider *p);
- };
- 
--#if HAVE_LIBDRM
-+#if defined(HAVE_LIBDRM) || defined(__APPLE__)
- struct util_sync_provider * util_sync_provider_drm(int drm_fd);
- #else
- static inline struct util_sync_provider *
+ static uint32_t

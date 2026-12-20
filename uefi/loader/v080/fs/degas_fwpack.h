@@ -117,9 +117,11 @@ degas_fw_add_default_wants(void)
 		"wifi.cfg",
 		"BT_FW.cfg",
 		"conninfra.cfg",
+		"soc7_0_ram_wmmcu_*",
 		"soc7_0_ram_mcu_*",
-		"soc7_0_ram_bt_*",
 		"soc7_0_ram_wifi_*",
+		"soc7_0_patch_*",
+		"soc7_0_ram_bt_*",
 	};
 	for (unsigned i = 0; i < sizeof(defaults) / sizeof(defaults[0]); i++) {
 		degas_fw_add_want(defaults[i]);
@@ -189,6 +191,37 @@ degas_fwpack_collect(uint8_t *pack_base, uint64_t pack_room, const char *cmdline
 	}
 	if (degas_fw.n_found == 0)
 		return 0;
+
+	/* Sort so small/essential/Wi-Fi/GPU/config blobs always pack ahead of >1 MiB BT blobs */
+	for (unsigned i = 1; i < degas_fw.n_found; i++) {
+		struct degas_fw_found key = degas_fw.found[i];
+		const char *kn = key.name;
+		unsigned kt = (key.node.size > (1ULL << 20)) ? 2u : 1u;
+		if (fs_match("*.cfg", kn, 1) || fs_match("mali_csffw*", kn, 1) ||
+		    fs_match("soc7_0_ram_wmmcu_*", kn, 1) || fs_match("soc7_0_ram_mcu_*", kn, 1) ||
+		    fs_match("soc7_0_ram_wifi_*", kn, 1) || fs_match("soc7_0_patch_*", kn, 1) ||
+		    fs_match("conninfra*", kn, 1) || fs_match("wifi*", kn, 1)) {
+			kt = 0u;
+		}
+		unsigned j = i;
+		while (j > 0) {
+			const struct degas_fw_found *prev = &degas_fw.found[j - 1u];
+			const char *pn = prev->name;
+			unsigned pt = (prev->node.size > (1ULL << 20)) ? 2u : 1u;
+			if (fs_match("*.cfg", pn, 1) || fs_match("mali_csffw*", pn, 1) ||
+			    fs_match("soc7_0_ram_wmmcu_*", pn, 1) || fs_match("soc7_0_ram_mcu_*", pn, 1) ||
+			    fs_match("soc7_0_ram_wifi_*", pn, 1) || fs_match("soc7_0_patch_*", pn, 1) ||
+			    fs_match("conninfra*", pn, 1) || fs_match("wifi*", pn, 1)) {
+				pt = 0u;
+			}
+			if (pt < kt || (pt == kt && prev->node.size <= key.node.size)) {
+				break;
+			}
+			degas_fw.found[j] = degas_fw.found[j - 1u];
+			j--;
+		}
+		degas_fw.found[j] = key;
+	}
 
 	uint64_t hdr_bytes = 16ULL + (uint64_t)degas_fw.n_found * sizeof(struct degas_fw_pack_entry);
 	uint64_t used = (hdr_bytes + 4095ULL) & ~4095ULL;

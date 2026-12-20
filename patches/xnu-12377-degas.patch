@@ -2365,7 +2365,7 @@ index 785ae4d..b66e5bd 100644
  
  	ml_install_interrupt_handler(NULL, 0, NULL, gic_irq_handler, NULL);
 diff --git a/osfmk/arm64/loader_return.c b/osfmk/arm64/loader_return.c
-index de107bf..0d97308 100644
+index de107bf..875cf27 100644
 --- a/osfmk/arm64/loader_return.c
 +++ b/osfmk/arm64/loader_return.c
 @@ -49,6 +49,7 @@ void loader_log_putc(char c);
@@ -2390,7 +2390,136 @@ index de107bf..0d97308 100644
  extern void hakios_ufs_close(void);
  extern void hakios_virtio_net_quiesce(void);
  extern void hakios_virtio_input_quiesce(void);
-@@ -449,6 +457,12 @@ ramoops_console_puts(const char *s)
+@@ -360,6 +368,8 @@ loader_log_put_locked(char c)
+  * is present in the Apple DeviceTree; completely inert otherwise.
+  */
+ #define RAMOOPS_PERSISTENT_SIG  0x43474244u /* "DBGC" */
++#define HAKIOS_PERSIST_LOG_SIG  0x474c4b48u /* "HKLG" */
++#define HAKIOS_PERSIST_LOG_VER  1u
+ #define RAMOOPS_MIN_SIZE        0x1000u
+ #define RAMOOPS_MAX_SIZE        (16u * 1024u * 1024u)
+ 
+@@ -370,12 +380,30 @@ struct ramoops_ram_buffer {
+ 	uint8_t  data[];
+ };
+ 
++struct hakios_persist_log {
++	uint32_t magic;
++	uint32_t version;
++	uint32_t boot_seq;
++	uint32_t cap;
++	uint32_t start;
++	uint32_t size;
++	uint32_t total_lo;
++	uint32_t total_hi;
++	uint8_t  data[];
++};
++
+ _Static_assert(sizeof(struct ramoops_ram_buffer) == 12, "persistent_ram_buffer header must be 12 bytes");
++_Static_assert(sizeof(struct hakios_persist_log) == 32, "hakios_persist_log header must be 32 bytes");
+ 
+ static struct ramoops_ram_buffer *ramoops_hdr;
+ static uint32_t ramoops_cap;
+ static uint32_t ramoops_pos;
+ static uint32_t ramoops_used;
++static struct hakios_persist_log *persist_log_hdr;
++static uint32_t persist_log_cap;
++static uint32_t persist_log_pos;
++static uint32_t persist_log_used;
++static uint64_t persist_log_total;
+ static uint32_t ramoops_lock;
+ static bool     ramoops_lock_broken;
+ static bool     ramoops_initted;
+@@ -399,25 +427,52 @@ ramoops_lock_take(void)
+ }
+ 
+ static inline void
+-ramoops_put_locked(struct ramoops_ram_buffer *hdr, char c)
++ramoops_put_locked(struct ramoops_ram_buffer *hdr, struct hakios_persist_log *phdr, char c)
+ {
+-	uint32_t cap = ramoops_cap;
+-	uint32_t pos = ramoops_pos;
+-	uint32_t used = ramoops_used;
+-
+-	*((volatile uint8_t *)&hdr->data[pos]) = (uint8_t)c;
+-	pos++;
+-	if (pos >= cap) {
+-		pos = 0;
+-	}
+-	if (used < cap) {
+-		used++;
++	if (hdr != NULL) {
++		uint32_t cap = ramoops_cap;
++		uint32_t pos = ramoops_pos;
++		uint32_t used = ramoops_used;
++
++		*((volatile uint8_t *)&hdr->data[pos]) = (uint8_t)c;
++		pos++;
++		if (pos >= cap) {
++			pos = 0;
++		}
++		if (used < cap) {
++			used++;
++		}
++		ramoops_pos = pos;
++		ramoops_used = used;
++	}
++	if (phdr != NULL) {
++		uint32_t pcap = persist_log_cap;
++		uint32_t ppos = persist_log_pos;
++		uint32_t pused = persist_log_used;
++
++		*((volatile uint8_t *)&phdr->data[ppos]) = (uint8_t)c;
++		ppos++;
++		if (ppos >= pcap) {
++			ppos = 0;
++		}
++		if (pused < pcap) {
++			pused++;
++		}
++		persist_log_pos = ppos;
++		persist_log_used = pused;
++		persist_log_total++;
+ 	}
+-	ramoops_pos = pos;
+-	ramoops_used = used;
+ 	__asm__ volatile ("dsb sy" ::: "memory");
+-	*(volatile uint32_t *)&hdr->start = pos;
+-	*(volatile uint32_t *)&hdr->size = used;
++	if (hdr != NULL) {
++		*(volatile uint32_t *)&hdr->start = ramoops_pos;
++		*(volatile uint32_t *)&hdr->size = ramoops_used;
++	}
++	if (phdr != NULL) {
++		*(volatile uint32_t *)&phdr->start = persist_log_pos;
++		*(volatile uint32_t *)&phdr->size = persist_log_used;
++		*(volatile uint32_t *)&phdr->total_lo = (uint32_t)(persist_log_total & 0xffffffffULL);
++		*(volatile uint32_t *)&phdr->total_hi = (uint32_t)(persist_log_total >> 32);
++	}
+ 	__asm__ volatile ("dsb sy" ::: "memory");
+ }
+ 
+@@ -425,16 +480,17 @@ void
+ ramoops_console_putc(char c)
+ {
+ 	struct ramoops_ram_buffer *hdr = os_atomic_load(&ramoops_hdr, acquire);
++	struct hakios_persist_log *phdr = os_atomic_load(&persist_log_hdr, acquire);
+ 	uint64_t daif;
+ 	bool locked;
+ 
+-	if (hdr == NULL || c == '\r') {
++	if ((hdr == NULL && phdr == NULL) || c == '\r') {
+ 		return;
+ 	}
+ 	daif = __builtin_arm_rsr64("DAIF");
+ 	__builtin_arm_wsr("DAIFSet", DAIFSC_IRQF | DAIFSC_FIQF);
+ 	locked = ramoops_lock_take();
+-	ramoops_put_locked(hdr, c);
++	ramoops_put_locked(hdr, phdr, c);
+ 	if (locked) {
+ 		os_atomic_store(&ramoops_lock, 0u, release);
+ 	}
+@@ -449,6 +505,12 @@ ramoops_console_puts(const char *s)
  	}
  }
  
@@ -2403,7 +2532,76 @@ index de107bf..0d97308 100644
  void
  ramoops_console_init(void)
  {
-@@ -805,6 +819,13 @@ loader_return(void)
+@@ -525,10 +587,68 @@ ramoops_console_init(void)
+ 	ramoops_used = 0;
+ 	os_atomic_store(&ramoops_hdr, hdr, release);
+ 
++	/* Secondary persistent ring outside LK expdb/pstore restore zone (Target 3). */
++	uint64_t ppa = 0, psz = 0;
++	uint32_t pseq = 0, pcap = 0;
++	if (SecureDTGetProperty(chosen, "hakios,persist-log", &prop, &prop_size) == kSuccess &&
++	    prop != NULL && prop_size == 2u * sizeof(uint64_t)) {
++		__builtin_memcpy(&ppa, prop, sizeof(uint64_t));
++		__builtin_memcpy(&psz, (const uint8_t *)prop + sizeof(uint64_t), sizeof(uint64_t));
++		if (ppa != 0ULL && psz >= RAMOOPS_MIN_SIZE && psz <= RAMOOPS_MAX_SIZE &&
++		    (ppa & 0xfffULL) == 0ULL) {
++			vm_offset_t pmap_pa = trunc_page((vm_offset_t)ppa);
++			vm_offset_t pmap_off = (vm_offset_t)ppa - pmap_pa;
++			vm_size_t pmap_sz = round_page(pmap_off + (vm_size_t)psz);
++			vm_offset_t pmap_va = ml_io_map_wcomb(pmap_pa, pmap_sz);
++			if (pmap_va != 0) {
++				struct hakios_persist_log *phdr = (struct hakios_persist_log *)(pmap_va + pmap_off);
++				uint32_t old_magic = *(volatile uint32_t *)&phdr->magic;
++				uint32_t old_ver = *(volatile uint32_t *)&phdr->version;
++				uint32_t old_seq = *(volatile uint32_t *)&phdr->boot_seq;
++				pseq = (old_magic == HAKIOS_PERSIST_LOG_SIG && old_ver == HAKIOS_PERSIST_LOG_VER)
++				    ? (old_seq + 1u) : 1u;
++				pcap = (uint32_t)(psz - sizeof(struct hakios_persist_log));
++
++				*(volatile uint32_t *)&phdr->magic = 0u;
++				__asm__ volatile ("dsb sy" ::: "memory");
++				*(volatile uint32_t *)&phdr->version = HAKIOS_PERSIST_LOG_VER;
++				*(volatile uint32_t *)&phdr->boot_seq = pseq;
++				*(volatile uint32_t *)&phdr->cap = pcap;
++				*(volatile uint32_t *)&phdr->start = 0u;
++				*(volatile uint32_t *)&phdr->size = 0u;
++				*(volatile uint32_t *)&phdr->total_lo = 0u;
++				*(volatile uint32_t *)&phdr->total_hi = 0u;
++				volatile uint32_t *pwp = (volatile uint32_t *)(void *)phdr->data;
++				uint32_t pwords = pcap >> 2;
++				for (uint32_t i = 0; i < pwords; i++) {
++					pwp[i] = 0u;
++				}
++				for (uint32_t i = pwords << 2; i < pcap; i++) {
++					*((volatile uint8_t *)&phdr->data[i]) = 0u;
++				}
++				__asm__ volatile ("dsb sy" ::: "memory");
++				*(volatile uint32_t *)&phdr->magic = HAKIOS_PERSIST_LOG_SIG;
++				__asm__ volatile ("dsb sy" ::: "memory");
++
++				persist_log_cap = pcap;
++				persist_log_pos = 0u;
++				persist_log_used = 0u;
++				persist_log_total = 0ULL;
++				os_atomic_store(&persist_log_hdr, phdr, release);
++			}
++		}
++	}
++
+ 	snprintf(banner, sizeof(banner),
+ 	    "ramoops: console active pa=0x%llx size=0x%llx cap=%u sig=0x%08x\n",
+ 	    (unsigned long long)pa, (unsigned long long)sz, cap, RAMOOPS_PERSISTENT_SIG);
+ 	ramoops_console_puts(banner);
++	if (persist_log_hdr != NULL) {
++		snprintf(banner, sizeof(banner),
++		    "ramoops: persist-log active pa=0x%llx size=0x%llx cap=%u boot_seq=%u sig=0x%08x\n",
++		    (unsigned long long)ppa, (unsigned long long)psz, pcap, pseq, HAKIOS_PERSIST_LOG_SIG);
++		ramoops_console_puts(banner);
++	}
+ 
+ 	early_n = loader_log_len;
+ 	if (early_n > LOADER_LOG_HEAD) {
+@@ -805,6 +925,13 @@ loader_return(void)
  	quiescing = true;
  	hakios_bt_uart_quiesce();     /* Bluetooth enable low and its power/clock votes dropped */
  	hakios_ufs_quiesce();          /* this kernel's requests to the storage done, UEFI's list as it was, for the log */
@@ -2417,7 +2615,7 @@ index de107bf..0d97308 100644
  	hakios_adreno_quiesce();       /* the GPU block, if it was started, has tables in memory that is about to be reused */
  	hakios_wifi_quiesce();         /* the Wi-Fi DSP, if it still runs (a panic), is not left to itself */
  	hakios_bt_wcn6750_quiesce();   /* the WCN6750 (board/bt_wcn6750.c) held in reset, its UART stopped */
-@@ -845,8 +866,10 @@ loader_return(void)
+@@ -845,8 +972,10 @@ loader_return(void)
  	if (!loader_return_entered && debug_buf_base != NULL && debug_buf_ptr > debug_buf_base &&
  	    (size_t)(debug_buf_ptr - debug_buf_base) < 256 * 1024) {
  		loader_log_puts("\n--- panic buffer ---\n");
@@ -2428,7 +2626,7 @@ index de107bf..0d97308 100644
  		}
  	}
  	loader_jump(0, 0);
-@@ -1105,6 +1128,13 @@ memory_report(void)
+@@ -1105,6 +1234,13 @@ memory_report(void)
  	printf("%s", line);
  	memory_volatile_surfaces("");
  	hakios_adreno_minute();                /* (and how warm the GPU is, if it is in use) */
@@ -2442,7 +2640,7 @@ index de107bf..0d97308 100644
  }
  
  /*
-@@ -1285,6 +1315,69 @@ hk_crash_report(const char *name, int pid, int sig)
+@@ -1285,6 +1421,69 @@ hk_crash_report(const char *name, int pid, int sig)
  extern char *proc_name_address(void *p);
  extern void *get_bsdtask_info(task_t);
  

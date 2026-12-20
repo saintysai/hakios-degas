@@ -925,6 +925,7 @@ struct panthor_bo {
 	struct panthor_bo            *flush_prev;
 	struct panthor_bo            *flush_next;
 	uint8_t                       flush_list_kind; /* 0=none, 1=surface, 2=wb_mmap */
+	bool                          wb_gpu_written;
 	struct mtk_panthor_bo_backing backing;
 	char                          label[PANTHOR_BO_LABEL_MAX];
 };
@@ -938,15 +939,29 @@ struct panthor_vm_mapping {
 	struct panthor_bo         *bo; /* NULL for SPARSE mapping */
 };
 
+struct panthor_deferred_unmap_bo {
+	struct panthor_deferred_unmap_bo *next;
+	struct panthor_bo                *bo;
+};
+
+struct panthor_deferred_unmap {
+	struct panthor_deferred_unmap    *next;
+	uint64_t                          va;
+	uint64_t                          size;
+	uint64_t                          need_seq;
+	struct panthor_deferred_unmap_bo *bos;
+};
+
 struct panthor_vm {
-	uint32_t                   refcnt;
-	uint32_t                   id; /* 1..PANTHOR_MAX_VMS while open, 0 after VM_DESTROY */
-	uint32_t                   state;
-	uint64_t                   user_va_range;
-	uint64_t                   last_submitted_seq;
-	uint64_t                   last_drained_seq;
-	void                      *backend;
-	struct panthor_vm_mapping *mappings;
+	uint32_t                       refcnt;
+	uint32_t                       id; /* 1..PANTHOR_MAX_VMS while open, 0 after VM_DESTROY */
+	uint32_t                       state;
+	uint64_t                       user_va_range;
+	uint64_t                       last_submitted_seq;
+	uint64_t                       last_drained_seq;
+	void                          *backend;
+	struct panthor_vm_mapping     *mappings;
+	struct panthor_deferred_unmap *deferred_unmaps;
 };
 
 struct panthor_group {
@@ -1014,6 +1029,8 @@ struct panthor_client_state {
 	uint32_t                       live_bos;
 	struct panthor_bo             *surface_bos_head;
 	struct panthor_bo             *wb_bos_head;
+	uint32_t                       wb_gpu_written_count;
+	int32_t                        uc_refs;
 
 	struct panthor_vm            **vms;
 	uint32_t                       next_vm_cursor;
@@ -1258,6 +1275,13 @@ panthor_bo_unlink_flush_list_locked(struct panthor_client_state *st, struct pant
 	bo->flush_prev = NULL;
 	bo->flush_next = NULL;
 	bo->flush_list_kind = 0U;
+	if (bo->wb_gpu_written) {
+		bo->wb_gpu_written = false;
+		uint32_t cur = __atomic_load_n(&st->wb_gpu_written_count, __ATOMIC_RELAXED);
+		if (cur > 0U) {
+			__atomic_store_n(&st->wb_gpu_written_count, cur - 1U, __ATOMIC_RELEASE);
+		}
+	}
 }
 
 static void
@@ -1312,6 +1336,89 @@ panthor_vm_retain_locked(struct panthor_vm *vm)
 	}
 }
 
+static int
+panthor_vm_batch_flush_locked(struct panthor_client_state *st, struct panthor_vm *vm,
+    uint64_t lo, uint64_t hi, bool flush_mem)
+{
+	if (st->ops.vm_bind == NULL || vm->backend == NULL || hi <= lo) {
+		return MTK_PANTHOR_OK;
+	}
+	struct mtk_panthor_vm_bind_req freq;
+	memset(&freq, 0, sizeof(freq));
+	freq.op_type = (uint32_t)MTK_PANTHOR_VM_BIND_OP_FLUSH_RANGE;
+	freq.va = lo;
+	freq.size = hi - lo;
+	freq.batch_flags = flush_mem ? (uint32_t)MTK_PANTHOR_VM_BIND_BATCH_FLUSH_MEM : 0U;
+	return st->ops.vm_bind(st->ops.ctx, vm->backend, &freq);
+}
+
+static void
+panthor_deferred_unmap_free_bos_locked(struct panthor_client_state *st,
+    struct panthor_deferred_unmap_bo *bos)
+{
+	while (bos != NULL) {
+		struct panthor_deferred_unmap_bo *next = bos->next;
+		if (bos->bo != NULL) {
+			panthor_bo_release_locked(st, bos->bo);
+		}
+		panthor_free_arr(bos, 1);
+		bos = next;
+	}
+}
+
+static void
+panthor_vm_reap_deferred_unmaps_locked(struct panthor_client_state *st,
+    struct panthor_vm *vm, bool force_all)
+{
+	if (vm == NULL || vm->deferred_unmaps == NULL) {
+		return;
+	}
+	bool can_batch = (st->ops.flags & (uint32_t)MTK_PANTHOR_OPS_FLAG_BATCH_VM_FLUSH) != 0U;
+	uint64_t flush_lo = UINT64_MAX;
+	uint64_t flush_hi = 0ULL;
+	uint32_t reaped_hw = 0U;
+
+	struct panthor_deferred_unmap **pp = &vm->deferred_unmaps;
+	while (*pp != NULL) {
+		struct panthor_deferred_unmap *du = *pp;
+		bool ready = force_all || du->need_seq == 0ULL ||
+		    du->need_seq <= vm->last_drained_seq ||
+		    st->ops.wait_seq == NULL;
+		if (!ready && st->ops.wait_seq(st->ops.ctx, du->need_seq, 0LL) == MTK_PANTHOR_OK) {
+			if (du->need_seq > vm->last_drained_seq) {
+				vm->last_drained_seq = du->need_seq;
+			}
+			ready = true;
+		}
+		if (!ready) {
+			pp = &du->next;
+			continue;
+		}
+		*pp = du->next;
+		if (st->ops.vm_bind != NULL && vm->backend != NULL) {
+			struct mtk_panthor_vm_bind_req ureq;
+			memset(&ureq, 0, sizeof(ureq));
+			ureq.op_type = (uint32_t)DRM_PANTHOR_VM_BIND_OP_TYPE_UNMAP;
+			ureq.va = du->va;
+			ureq.size = du->size;
+			if (can_batch) {
+				ureq.batch_flags = (uint32_t)MTK_PANTHOR_VM_BIND_BATCH_NO_FLUSH;
+			}
+			(void)st->ops.vm_bind(st->ops.ctx, vm->backend, &ureq);
+			if (can_batch) {
+				if (du->va < flush_lo) flush_lo = du->va;
+				if (du->va + du->size > flush_hi) flush_hi = du->va + du->size;
+				reaped_hw++;
+			}
+		}
+		panthor_deferred_unmap_free_bos_locked(st, du->bos);
+		panthor_free_arr(du, 1);
+	}
+	if (can_batch && reaped_hw > 0U && flush_hi > flush_lo) {
+		(void)panthor_vm_batch_flush_locked(st, vm, flush_lo, flush_hi, true);
+	}
+}
+
 static void
 panthor_vm_release_locked(struct panthor_client_state *st, struct panthor_vm *vm)
 {
@@ -1321,6 +1428,7 @@ panthor_vm_release_locked(struct panthor_client_state *st, struct panthor_vm *vm
 	if (--vm->refcnt > 0) {
 		return;
 	}
+	panthor_vm_reap_deferred_unmaps_locked(st, vm, true);
 	/* Unmap & release all BO references held by this VM */
 	while (vm->mappings != NULL) {
 		struct panthor_vm_mapping *m = vm->mappings;
@@ -2400,10 +2508,15 @@ panthor_handle_vm_destroy(struct panthor_client_state *st, struct drm_panthor_vm
 		return kIOReturnNotFound;
 	}
 	for (uint32_t iter = 0; iter < 8U; iter++) {
-		if (st->ops.wait_seq == NULL || vm->last_submitted_seq <= vm->last_drained_seq) {
+		uint64_t drain_seq = vm->last_submitted_seq;
+		for (const struct panthor_deferred_unmap *du = vm->deferred_unmaps; du != NULL; du = du->next) {
+			if (du->need_seq > drain_seq) {
+				drain_seq = du->need_seq;
+			}
+		}
+		if (st->ops.wait_seq == NULL || drain_seq <= vm->last_drained_seq) {
 			break;
 		}
-		uint64_t drain_seq = vm->last_submitted_seq;
 		panthor_lock_release(&st->lock);
 		(void)panthor_exec_wait_seq(&st->ops, drain_seq, 5000000000LL);
 		panthor_lock_acquire(&st->lock);
@@ -2522,6 +2635,295 @@ panthor_vm_unmap_range_locked(struct panthor_client_state *st, struct panthor_vm
 }
 
 static PanthorIOReturn
+panthor_vm_collect_unmap_locked(struct panthor_client_state *st, struct panthor_vm *vm,
+    uint64_t va, uint64_t size, struct panthor_deferred_unmap_bo **out_bos)
+{
+	uint64_t end = va + size;
+	struct panthor_vm_mapping **pp = &vm->mappings;
+	while (*pp != NULL) {
+		struct panthor_vm_mapping *m = *pp;
+		uint64_t m_end = m->va + m->size;
+		if (m_end <= va || m->va >= end) {
+			pp = &m->next;
+			continue;
+		}
+		if (m->bo != NULL) {
+			struct panthor_deferred_unmap_bo *hb = panthor_alloc_zero<struct panthor_deferred_unmap_bo>(1);
+			if (hb == NULL) {
+				return kIOReturnNoMemory;
+			}
+			panthor_bo_retain_locked(m->bo);
+			hb->bo = m->bo;
+			hb->next = *out_bos;
+			*out_bos = hb;
+		}
+		if (va <= m->va && end >= m_end) {
+			*pp = m->next;
+			if (m->bo != NULL) {
+				panthor_bo_release_locked(st, m->bo);
+			}
+			panthor_free_arr(m, 1);
+		} else if (va <= m->va && end < m_end) {
+			uint64_t cut = end - m->va;
+			m->va = end;
+			m->size -= cut;
+			if (m->bo != NULL) {
+				m->bo_offset += cut;
+			}
+			pp = &m->next;
+		} else if (va > m->va && end >= m_end) {
+			m->size = va - m->va;
+			pp = &m->next;
+		} else {
+			struct panthor_vm_mapping *right = panthor_alloc_zero<struct panthor_vm_mapping>(1);
+			if (right == NULL) {
+				return kIOReturnNoMemory;
+			}
+			uint64_t left_size = va - m->va;
+			uint64_t right_off = end - m->va;
+			right->va = end;
+			right->size = m_end - end;
+			right->bo_offset = m->bo != NULL ? (m->bo_offset + right_off) : 0;
+			right->map_flags = m->map_flags;
+			right->bo = m->bo;
+			if (right->bo != NULL) {
+				panthor_bo_retain_locked(right->bo);
+			}
+			m->size = left_size;
+			right->next = m->next;
+			m->next = right;
+			pp = &right->next;
+		}
+	}
+	return kIOReturnSuccess;
+}
+
+static uint64_t
+panthor_vm_unmap_need_seq_locked(const struct panthor_vm *vm, uint64_t u_lo, uint64_t u_hi)
+{
+	uint64_t need = 0ULL;
+	for (const struct panthor_vm_mapping *m = vm->mappings; m != NULL; m = m->next) {
+		if (u_lo >= m->va + m->size || m->va >= u_hi || m->bo == NULL) {
+			continue;
+		}
+		uint64_t bo_need = vm->last_submitted_seq;
+		if (m->bo->in_bo_cache) {
+			bo_need = (m->bo->cache_enter_seq <= vm->last_submitted_seq)
+			    ? m->bo->cache_enter_seq : vm->last_submitted_seq;
+		}
+		if (bo_need > need) {
+			need = bo_need;
+		}
+	}
+	return need;
+}
+
+static PanthorIOReturn
+panthor_vm_drain_deferred_overlap_locked(struct panthor_client_state *st, uint32_t vm_id,
+    struct panthor_vm **vm_io, uint64_t va, uint64_t size)
+{
+	struct panthor_vm *vm = *vm_io;
+	uint64_t end = va + size;
+	for (uint32_t iter = 0; iter < 8U; iter++) {
+		uint64_t max_seq = 0ULL;
+		bool has_overlap = false;
+		for (const struct panthor_deferred_unmap *du = vm->deferred_unmaps; du != NULL; du = du->next) {
+			if (du->va + du->size <= va || du->va >= end) {
+				continue;
+			}
+			has_overlap = true;
+			if (du->need_seq > max_seq) {
+				max_seq = du->need_seq;
+			}
+		}
+		if (!has_overlap) {
+			return kIOReturnSuccess;
+		}
+		if (max_seq > vm->last_drained_seq && st->ops.wait_seq != NULL) {
+			if (st->ops.wait_seq(st->ops.ctx, max_seq, 0LL) == MTK_PANTHOR_OK) {
+				vm->last_drained_seq = max_seq;
+			} else {
+				panthor_lock_release(&st->lock);
+				(void)panthor_exec_wait_seq(&st->ops, max_seq, 5000000000LL);
+				panthor_lock_acquire(&st->lock);
+				if (st->closed) {
+					return kIOReturnNotOpen;
+				}
+				vm = panthor_vm_lookup_locked(st, vm_id);
+				*vm_io = vm;
+				if (vm == NULL) {
+					return kIOReturnNotFound;
+				}
+				if (max_seq > vm->last_drained_seq) {
+					vm->last_drained_seq = max_seq;
+				}
+			}
+		}
+		panthor_vm_reap_deferred_unmaps_locked(st, vm, false);
+	}
+	return kIOReturnSuccess;
+}
+
+static PanthorIOReturn
+panthor_vm_bind_eval_wait_syncs(struct panthor_client_state *st,
+    struct drm_panthor_sync_op **sync_lists, const uint32_t *sync_counts, uint32_t count,
+    bool is_async, uint64_t *out_wait_seq)
+{
+	*out_wait_seq = 0ULL;
+	if (!is_async) {
+		return kIOReturnSuccess;
+	}
+	bool can_defer = (st->ops.wait_seq != NULL);
+	uint64_t max_pseq = 0ULL;
+	if (can_defer) {
+		panthor_lock_acquire(&st->sync_lock);
+		if (st->closed) {
+			panthor_lock_release(&st->sync_lock);
+			return kIOReturnNotOpen;
+		}
+		for (uint32_t i = 0; i < count && can_defer; i++) {
+			const struct drm_panthor_sync_op *sops = sync_lists[i];
+			uint32_t sc = sync_counts[i];
+			for (uint32_t j = 0; j < sc; j++) {
+				if ((sops[j].flags & (uint32_t)DRM_PANTHOR_SYNC_OP_SIGNAL) != 0) {
+					continue;
+				}
+				struct panthor_syncobj *so = panthor_syncobj_lookup_locked(st, sops[j].handle);
+				if (so == NULL) {
+					panthor_lock_release(&st->sync_lock);
+					return kIOReturnNotFound;
+				}
+				uint32_t htype = sops[j].flags & (uint32_t)DRM_PANTHOR_SYNC_OP_HANDLE_TYPE_MASK;
+				uint64_t want = (htype == (uint32_t)DRM_PANTHOR_SYNC_OP_HANDLE_TYPE_TIMELINE_SYNCOBJ)
+				    ? sops[j].timeline_value : 0ULL;
+				if (panthor_syncobj_is_ready_locked(so, want)) {
+					continue;
+				}
+				uint64_t pseq = 0ULL;
+				if (panthor_syncobj_find_pending_locked(st, sops[j].handle, so, want, &pseq, NULL, NULL) &&
+				    pseq != 0ULL) {
+					if (pseq > max_pseq) {
+						max_pseq = pseq;
+					}
+				} else {
+					can_defer = false;
+					break;
+				}
+			}
+		}
+		panthor_lock_release(&st->sync_lock);
+	}
+	if (can_defer) {
+		*out_wait_seq = max_pseq;
+		return kIOReturnSuccess;
+	}
+	for (uint32_t i = 0; i < count; i++) {
+		PanthorIOReturn wret = panthor_wait_sync_ops(st, sync_lists[i], sync_counts[i]);
+		if (wret != kIOReturnSuccess) {
+			return wret;
+		}
+	}
+	return kIOReturnSuccess;
+}
+
+static void
+panthor_vm_bind_emit_signals(struct panthor_client_state *st,
+    struct drm_panthor_sync_op **sync_lists, const uint32_t *sync_counts, uint32_t count,
+    uint64_t pending_seq)
+{
+	if (pending_seq == 0ULL || st->ops.wait_seq == NULL ||
+	    st->ops.wait_seq(st->ops.ctx, pending_seq, 0LL) == MTK_PANTHOR_OK) {
+		for (uint32_t i = 0; i < count; i++) {
+			panthor_signal_sync_ops(st, sync_lists[i], sync_counts[i]);
+		}
+		return;
+	}
+	uint32_t total_signals = 0U;
+	for (uint32_t i = 0; i < count; i++) {
+		for (uint32_t j = 0; j < sync_counts[i]; j++) {
+			if ((sync_lists[i][j].flags & (uint32_t)DRM_PANTHOR_SYNC_OP_SIGNAL) != 0U) {
+				total_signals++;
+			}
+		}
+	}
+	if (total_signals == 0U) {
+		return;
+	}
+	struct panthor_pending_signal **prealloc =
+	    panthor_alloc_zero<struct panthor_pending_signal *>(total_signals);
+	bool alloc_ok = (prealloc != NULL);
+	if (alloc_ok) {
+		for (uint32_t k = 0; k < total_signals; k++) {
+			prealloc[k] = panthor_alloc_zero<struct panthor_pending_signal>(1);
+			if (prealloc[k] == NULL) {
+				alloc_ok = false;
+				break;
+			}
+		}
+	}
+	if (!alloc_ok) {
+		if (prealloc != NULL) {
+			for (uint32_t k = 0; k < total_signals; k++) {
+				if (prealloc[k] != NULL) panthor_free_arr(prealloc[k], 1);
+			}
+			panthor_free_arr(prealloc, total_signals);
+		}
+		(void)panthor_exec_wait_seq(&st->ops, pending_seq, 5000000000LL);
+		for (uint32_t i = 0; i < count; i++) {
+			panthor_signal_sync_ops(st, sync_lists[i], sync_counts[i]);
+		}
+		return;
+	}
+	uint32_t used = 0U;
+	panthor_sync_dispatch_lock();
+	panthor_lock_acquire(&st->sync_lock);
+	if (!st->closed) {
+		for (uint32_t i = 0; i < count; i++) {
+			const struct drm_panthor_sync_op *sops = sync_lists[i];
+			uint32_t sc = sync_counts[i];
+			for (uint32_t j = 0; j < sc; j++) {
+				if ((sops[j].flags & (uint32_t)DRM_PANTHOR_SYNC_OP_SIGNAL) == 0U) {
+					continue;
+				}
+				struct panthor_syncobj *so = panthor_syncobj_lookup_locked(st, sops[j].handle);
+				if (so == NULL || used >= total_signals) {
+					continue;
+				}
+				uint32_t htype = sops[j].flags & (uint32_t)DRM_PANTHOR_SYNC_OP_HANDLE_TYPE_MASK;
+				bool is_tl = (htype == (uint32_t)DRM_PANTHOR_SYNC_OP_HANDLE_TYPE_TIMELINE_SYNCOBJ);
+				uint64_t dpt = is_tl ? sops[j].timeline_value : 0ULL;
+				if (!is_tl) {
+					so->gen++;
+					so->signaled = false;
+				} else if (dpt > so->last_submitted_point) {
+					so->last_submitted_point = dpt;
+				}
+				struct panthor_pending_signal *node = prealloc[used++];
+				prealloc[used - 1U] = NULL;
+				node->seq = pending_seq;
+				node->handle = sops[j].handle;
+				node->dst_point = dpt;
+				node->sync_gen = so->gen;
+				node->grp_backend = NULL;
+				node->queue_index = 0U;
+				node->next = st->pending_signals;
+				st->pending_signals = node;
+				panthor_syncobj_refresh_pending_summary_locked(st, sops[j].handle, so);
+			}
+		}
+	}
+	panthor_lock_release(&st->sync_lock);
+	panthor_sync_dispatch_unlock();
+	for (uint32_t k = 0; k < total_signals; k++) {
+		if (prealloc[k] != NULL) panthor_free_arr(prealloc[k], 1);
+	}
+	panthor_free_arr(prealloc, total_signals);
+	if (st->ops.wait_seq(st->ops.ctx, pending_seq, 0LL) == MTK_PANTHOR_OK) {
+		HakiosPanthorOnSeqComplete(pending_seq, 0);
+	}
+}
+
+static PanthorIOReturn
 panthor_handle_vm_bind(struct panthor_client_state *st, struct drm_panthor_vm_bind *req)
 {
 	if ((req->flags & ~((uint32_t)DRM_PANTHOR_VM_BIND_ASYNC)) != 0) {
@@ -2548,6 +2950,8 @@ panthor_handle_vm_bind(struct panthor_client_state *st, struct drm_panthor_vm_bi
 	}
 
 	PanthorIOReturn ret = kIOReturnSuccess;
+	uint64_t wait_need_seq = 0ULL;
+	uint64_t batch_pending_seq = 0ULL;
 	for (uint32_t i = 0; i < count; i++) {
 		ret = panthor_copyin_obj_array_elem(&req->ops, i, &ops[i]);
 		if (ret != kIOReturnSuccess) {
@@ -2563,13 +2967,11 @@ panthor_handle_vm_bind(struct panthor_client_state *st, struct drm_panthor_vm_bi
 		}
 	}
 
-	/* Execute WAIT syncops outside st->lock */
-	for (uint32_t i = 0; i < count; i++) {
-		ret = panthor_wait_sync_ops(st, sync_lists[i], sync_counts[i]);
-		if (ret != kIOReturnSuccess) {
-			goto out;
-		}
+	ret = panthor_vm_bind_eval_wait_syncs(st, sync_lists, sync_counts, count, is_async, &wait_need_seq);
+	if (ret != kIOReturnSuccess) {
+		goto out;
 	}
+	batch_pending_seq = wait_need_seq;
 
 	panthor_lock_acquire(&st->lock);
 	if (st->closed) {
@@ -2584,27 +2986,9 @@ panthor_handle_vm_bind(struct panthor_client_state *st, struct drm_panthor_vm_bi
 			ret = kIOReturnNotFound;
 			goto out;
 		}
-		bool has_unmap = false;
-		for (uint32_t ui = 0; ui < count; ui++) {
-			if ((ops[ui].flags & (uint32_t)DRM_PANTHOR_VM_BIND_OP_TYPE_MASK) ==
-			    (uint32_t)DRM_PANTHOR_VM_BIND_OP_TYPE_UNMAP) {
-				has_unmap = true;
-				break;
-			}
-		}
-		if (has_unmap && st->ops.wait_seq != NULL) {
-			/*
-			 * Safety proof for per-BO / per-range VM_BIND(UNMAP) drain:
-			 *   1. Unmapped or SPARSE mappings (m->bo == NULL) own zero physical BO pages -> need_seq = 0.
-			 *   2. BOs in Mesa's panfrost_bo_cache (m->bo->in_bo_cache, marked via BO_SET_LABEL
-			 *      "Unused (BO cache)" when refcnt dropped to 0 under dev->bo_map_lock) cannot be
-			 *      referenced by any GROUP_SUBMIT submitted after m->bo->cache_enter_seq unless
-			 *      relabeled on cache fetch (which clears in_bo_cache) -> need_seq = cache_enter_seq.
-			 *   3. All other active uncached BOs (including unmapped MiniIOSurface BOs, since
-			 *      kHakiosSurfaceSeq only stamps drawn surfaces and not sampled surface textures)
-			 *      conservatively drain vm->last_submitted_seq.
-			 *   4. Non-blocking wait_seq(..., 0) is checked under st->lock before unlocking/sleeping.
-			 */
+		panthor_vm_reap_deferred_unmaps_locked(st, vm, false);
+
+		if (!is_async && st->ops.wait_seq != NULL) {
 			for (uint32_t iter = 0; iter < 8U; iter++) {
 				uint64_t drain_seq = 0ULL;
 				for (uint32_t ui = 0; ui < count; ui++) {
@@ -2615,21 +2999,8 @@ panthor_handle_vm_bind(struct panthor_client_state *st, struct drm_panthor_vm_bi
 					if (ops[ui].size == 0ULL || ops[ui].va > UINT64_MAX - ops[ui].size) {
 						continue;
 					}
-					uint64_t u_lo = ops[ui].va;
-					uint64_t u_hi = ops[ui].va + ops[ui].size;
-					for (const struct panthor_vm_mapping *m = vm->mappings; m != NULL; m = m->next) {
-						if (u_lo >= m->va + m->size || m->va >= u_hi || m->bo == NULL) {
-							continue;
-						}
-						uint64_t bo_need = vm->last_submitted_seq;
-						if (m->bo->in_bo_cache) {
-							bo_need = (m->bo->cache_enter_seq <= vm->last_submitted_seq)
-							    ? m->bo->cache_enter_seq : vm->last_submitted_seq;
-						}
-						if (bo_need > drain_seq) {
-							drain_seq = bo_need;
-						}
-					}
+					uint64_t need = panthor_vm_unmap_need_seq_locked(vm, ops[ui].va, ops[ui].va + ops[ui].size);
+					if (need > drain_seq) drain_seq = need;
 				}
 				if (drain_seq <= vm->last_drained_seq) {
 					break;
@@ -2657,10 +3028,18 @@ panthor_handle_vm_bind(struct panthor_client_state *st, struct drm_panthor_vm_bi
 				}
 			}
 		}
+
 		const uint32_t valid_map_flags = (uint32_t)DRM_PANTHOR_VM_BIND_OP_MAP_READONLY |
 		    (uint32_t)DRM_PANTHOR_VM_BIND_OP_MAP_NOEXEC |
 		    (uint32_t)DRM_PANTHOR_VM_BIND_OP_MAP_UNCACHED |
 		    (uint32_t)DRM_PANTHOR_VM_BIND_OP_MAP_SPARSE;
+
+		bool batch_mmu_flush = (count > 1U) &&
+		    ((st->ops.flags & (uint32_t)MTK_PANTHOR_OPS_FLAG_BATCH_VM_FLUSH) != 0U);
+		uint64_t flush_lo = UINT64_MAX;
+		uint64_t flush_hi = 0ULL;
+		bool flush_mem = false;
+		uint32_t hw_ops_batched = 0U;
 
 		for (uint32_t i = 0; i < count; i++) {
 			const struct drm_panthor_vm_bind_op *op = &ops[i];
@@ -2680,6 +3059,20 @@ panthor_handle_vm_bind(struct panthor_client_state *st, struct drm_panthor_vm_bi
 				    op->va + op->size > vm->user_va_range) {
 					ret = kIOReturnBadArgument;
 					break;
+				}
+
+				if (vm->deferred_unmaps != NULL) {
+					if (batch_mmu_flush && hw_ops_batched > 0U && flush_hi > flush_lo) {
+						(void)panthor_vm_batch_flush_locked(st, vm, flush_lo, flush_hi, flush_mem);
+						flush_lo = UINT64_MAX;
+						flush_hi = 0ULL;
+						flush_mem = false;
+						hw_ops_batched = 0U;
+					}
+					ret = panthor_vm_drain_deferred_overlap_locked(st, req->vm_id, &vm, op->va, op->size);
+					if (ret != kIOReturnSuccess) {
+						break;
+					}
 				}
 
 				bool is_sparse = (mflags & (uint32_t)DRM_PANTHOR_VM_BIND_OP_MAP_SPARSE) != 0;
@@ -2730,11 +3123,19 @@ panthor_handle_vm_bind(struct panthor_client_state *st, struct drm_panthor_vm_bi
 					breq.size = op->size;
 					breq.bo_offset = op->bo_offset;
 					breq.bo = bo != NULL ? &bo->backing : NULL;
+					if (batch_mmu_flush) {
+						breq.batch_flags = (uint32_t)MTK_PANTHOR_VM_BIND_BATCH_NO_FLUSH;
+					}
 					int err = st->ops.vm_bind(st->ops.ctx, vm->backend, &breq);
 					if (err != 0) {
 						panthor_free_arr(m, 1);
 						ret = panthor_status_to_ioreturn(err);
 						break;
+					}
+					if (batch_mmu_flush) {
+						if (op->va < flush_lo) flush_lo = op->va;
+						if (op->va + op->size > flush_hi) flush_hi = op->va + op->size;
+						hw_ops_batched++;
 					}
 				}
 
@@ -2761,21 +3162,64 @@ panthor_handle_vm_bind(struct panthor_client_state *st, struct drm_panthor_vm_bi
 					ret = kIOReturnBadArgument;
 					break;
 				}
-				if (st->ops.vm_bind != NULL) {
-					struct mtk_panthor_vm_bind_req breq;
-					memset(&breq, 0, sizeof(breq));
-					breq.op_type = op_type;
-					breq.va = op->va;
-					breq.size = op->size;
-					int err = st->ops.vm_bind(st->ops.ctx, vm->backend, &breq);
-					if (err != 0) {
-						ret = panthor_status_to_ioreturn(err);
-						break;
+				uint64_t need_seq = is_async ? panthor_vm_unmap_need_seq_locked(vm, op->va, op->va + op->size) : 0ULL;
+				if (is_async && wait_need_seq > need_seq) {
+					need_seq = wait_need_seq;
+				}
+				bool defer_unmap = false;
+				if (is_async && need_seq > vm->last_drained_seq && st->ops.wait_seq != NULL) {
+					if (st->ops.wait_seq(st->ops.ctx, need_seq, 0LL) == MTK_PANTHOR_OK) {
+						vm->last_drained_seq = need_seq;
+					} else {
+						defer_unmap = true;
 					}
 				}
-				ret = panthor_vm_unmap_range_locked(st, vm, op->va, op->size);
-				if (ret != kIOReturnSuccess) {
-					break;
+				if (defer_unmap) {
+					struct panthor_deferred_unmap *du = panthor_alloc_zero<struct panthor_deferred_unmap>(1);
+					if (du == NULL) {
+						ret = kIOReturnNoMemory;
+						break;
+					}
+					du->va = op->va;
+					du->size = op->size;
+					du->need_seq = need_seq;
+					ret = panthor_vm_collect_unmap_locked(st, vm, op->va, op->size, &du->bos);
+					if (ret != kIOReturnSuccess) {
+						panthor_deferred_unmap_free_bos_locked(st, du->bos);
+						panthor_free_arr(du, 1);
+						break;
+					}
+					du->next = vm->deferred_unmaps;
+					vm->deferred_unmaps = du;
+					if (need_seq > batch_pending_seq) {
+						batch_pending_seq = need_seq;
+					}
+				} else {
+					if (st->ops.vm_bind != NULL) {
+						struct mtk_panthor_vm_bind_req breq;
+						memset(&breq, 0, sizeof(breq));
+						breq.op_type = op_type;
+						breq.va = op->va;
+						breq.size = op->size;
+						if (batch_mmu_flush) {
+							breq.batch_flags = (uint32_t)MTK_PANTHOR_VM_BIND_BATCH_NO_FLUSH;
+						}
+						int err = st->ops.vm_bind(st->ops.ctx, vm->backend, &breq);
+						if (err != 0) {
+							ret = panthor_status_to_ioreturn(err);
+							break;
+						}
+						if (batch_mmu_flush) {
+							if (op->va < flush_lo) flush_lo = op->va;
+							if (op->va + op->size > flush_hi) flush_hi = op->va + op->size;
+							flush_mem = true;
+							hw_ops_batched++;
+						}
+					}
+					ret = panthor_vm_unmap_range_locked(st, vm, op->va, op->size);
+					if (ret != kIOReturnSuccess) {
+						break;
+					}
 				}
 
 			} else if (op_type == (uint32_t)DRM_PANTHOR_VM_BIND_OP_TYPE_SYNC_ONLY) {
@@ -2800,15 +3244,20 @@ panthor_handle_vm_bind(struct panthor_client_state *st, struct drm_panthor_vm_bi
 				break;
 			}
 		}
+
+		if (vm != NULL && batch_mmu_flush && hw_ops_batched > 0U && flush_hi > flush_lo) {
+			int ferr = panthor_vm_batch_flush_locked(st, vm, flush_lo, flush_hi, flush_mem);
+			if (ret == kIOReturnSuccess && ferr != 0) {
+				ret = panthor_status_to_ioreturn(ferr);
+			}
+		}
 	}
 	panthor_lock_release(&st->lock);
 
 	if (ret == kIOReturnSuccess) {
-		for (uint32_t i = 0; i < count; i++) {
-			panthor_signal_sync_ops(st, sync_lists[i], sync_counts[i]);
-		}
+		panthor_vm_bind_emit_signals(st, sync_lists, sync_counts, count,
+		    is_async ? batch_pending_seq : 0ULL);
 	}
-
 out:
 	for (uint32_t i = 0; i < count; i++) {
 		if (sync_lists[i] != NULL) {
@@ -3097,6 +3546,15 @@ panthor_handle_bo_sync(struct panthor_client_state *st, struct drm_panthor_bo_sy
 			}
 		} else {
 			panthor_bo_flush_to_poc(bo, ops[i].offset, ops[i].size);
+		}
+		if (bo->surface == NULL &&
+		    (bo->create_flags & (uint32_t)DRM_PANTHOR_BO_WB_MMAP) != 0U &&
+		    ops[i].type == (uint32_t)DRM_PANTHOR_BO_SYNC_CPU_CACHE_FLUSH_AND_INVALIDATE) {
+			if (!bo->wb_gpu_written) {
+				bo->wb_gpu_written = true;
+				uint32_t cur = __atomic_load_n(&st->wb_gpu_written_count, __ATOMIC_RELAXED);
+				__atomic_store_n(&st->wb_gpu_written_count, cur + 1U, __ATOMIC_RELEASE);
+			}
 		}
 		if (bo->surface != NULL && ops[i].size > 0ULL) {
 			uint64_t surf_size = panthor_surface_alloc_size(bo->surface);
@@ -3537,7 +3995,9 @@ panthor_handle_group_submit(struct panthor_client_state *st, struct drm_panthor_
 				break;
 			}
 
-			/* Bonus 10: O(imported surfaces + wb BOs) instead of scanning all 8192 BO slots */
+			panthor_vm_reap_deferred_unmaps_locked(st, grp->vm, false);
+
+			/* Bonus 10: O(dirty imported surfaces); WB_MMAP BOs are synced per-batch via BO_SYNC */
 			if (!flushed_surfaces) {
 				uint64_t now_ns = panthor_now_ns(&st->ops);
 				bool flushed_any = false;
@@ -3561,11 +4021,6 @@ panthor_handle_group_submit(struct panthor_client_state *st, struct drm_panthor_
 						bo->bo_sync_cov_gen = cur_cpu_gen;
 						flushed_any = true;
 					}
-				}
-				for (struct panthor_bo *bo = st->wb_bos_head; bo != NULL; bo = bo->flush_next) {
-					panthor_bo_flush_to_poc(bo, 0ULL, bo->backing.size);
-					bo->last_flush_ns = now_ns;
-					flushed_any = true;
 				}
 				if (flushed_any) {
 					panthor_dsb_sy();
@@ -3996,11 +4451,20 @@ panthor_handle_hakios_wait(struct panthor_client_state *st, struct hakios_wait *
 	}
 	if (st->ops.wait_seq != NULL) {
 		int wrc = panthor_exec_wait_seq(&st->ops, req->seq, req->timeout_ns);
-		if (wrc == MTK_PANTHOR_OK) {
+		if (wrc == MTK_PANTHOR_OK &&
+		    __atomic_load_n(&st->wb_gpu_written_count, __ATOMIC_ACQUIRE) > 0U) {
 			bool flushed = false;
 			panthor_lock_acquire(&st->lock);
 			for (struct panthor_bo *bo = st->wb_bos_head; bo != NULL; bo = bo->flush_next) {
+				if (!bo->wb_gpu_written) {
+					continue;
+				}
 				panthor_bo_flush_to_poc(bo, 0ULL, bo->backing.size);
+				bo->wb_gpu_written = false;
+				uint32_t cur = __atomic_load_n(&st->wb_gpu_written_count, __ATOMIC_RELAXED);
+				if (cur > 0U) {
+					__atomic_store_n(&st->wb_gpu_written_count, cur - 1U, __ATOMIC_RELEASE);
+				}
 				flushed = true;
 			}
 			if (flushed) {
@@ -4034,6 +4498,7 @@ panthor_client_state_create(const struct mtk_panthor_backend_ops *ops)
 		st->ops.flush_id_size = MTK_PANTHOR_FLUSH_ID_PAGE_SIZE;
 	}
 	st->user_mmio_offset = DRM_PANTHOR_USER_MMIO_OFFSET_64BIT;
+	st->uc_refs = 1;
 
 	if (!panthor_lock_init(&st->lock) || !panthor_lock_init(&st->sync_lock)) {
 		panthor_lock_destroy(&st->lock);
@@ -4717,7 +5182,33 @@ HakiosPanthorWaitSeq(uint64_t seq, uint64_t milliseconds)
 	return panthor_exec_wait_seq(&ops, seq, timeout_ns) == MTK_PANTHOR_OK;
 }
 
+static void
+panthor_client_state_release_uc(struct panthor_client_state *st)
+{
+	if (st == NULL) {
+		return;
+	}
+	if (__atomic_sub_fetch(&st->uc_refs, 1, __ATOMIC_ACQ_REL) == 0) {
+		panthor_client_state_destroy(st);
+	}
+}
+
 OSDefineMetaClassAndStructors(HakiosPanthorUserClient, IOUserClient);
+
+struct panthor_client_state *
+HakiosPanthorUserClient::retainState(void)
+{
+	if (fStateLock == NULL) {
+		return NULL;
+	}
+	IOLockLock(fStateLock);
+	struct panthor_client_state *st = fState;
+	if (st != NULL) {
+		__atomic_add_fetch(&st->uc_refs, 1, __ATOMIC_RELAXED);
+	}
+	IOLockUnlock(fStateLock);
+	return st;
+}
 
 bool
 HakiosPanthorUserClient::start(IOService *provider)
@@ -4729,22 +5220,37 @@ HakiosPanthorUserClient::start(IOService *provider)
 		IOLog("HakiosPanthor: user client rejected (not ready)\n");
 		return false;
 	}
-	fState = panthor_client_state_create(&ops);
-	if (fState == NULL) {
+	setProperty(kIOUserClientDefaultLockingKey, kOSBooleanFalse);
+	setProperty(kIOUserClientDefaultLockingSetPropertiesKey, kOSBooleanFalse);
+	setProperty(kIOUserClientDefaultLockingSingleThreadExternalMethodKey, kOSBooleanFalse);
+	fStateLock = IOLockAlloc();
+	if (fStateLock == NULL) {
+		IOLog("HakiosPanthor: failed to allocate fStateLock\n");
+		return false;
+	}
+	struct panthor_client_state *st = panthor_client_state_create(&ops);
+	if (st == NULL) {
+		IOLockFree(fStateLock);
+		fStateLock = NULL;
 		IOLog("HakiosPanthor: failed to allocate client state\n");
 		return false;
 	}
-	fState->owner_pid = (int32_t)proc_selfpid();
-	proc_selfname(fState->owner_name, (int)sizeof(fState->owner_name));
-	fState->owner_name[sizeof(fState->owner_name) - 1] = '\0';
+	st->owner_pid = (int32_t)proc_selfpid();
+	proc_selfname(st->owner_name, (int)sizeof(st->owner_name));
+	st->owner_name[sizeof(st->owner_name) - 1] = '\0';
+	IOLockLock(fStateLock);
+	fState = st;
+	IOLockUnlock(fStateLock);
 	return true;
 }
 
 IOReturn
 HakiosPanthorUserClient::clientClose(void)
 {
-	if (fState != NULL) {
-		panthor_client_state_close(fState);
+	struct panthor_client_state *st = retainState();
+	if (st != NULL) {
+		panthor_client_state_close(st);
+		panthor_client_state_release_uc(st);
 	}
 	terminate();
 	return kIOReturnSuccess;
@@ -4753,9 +5259,15 @@ HakiosPanthorUserClient::clientClose(void)
 void
 HakiosPanthorUserClient::free(void)
 {
-	if (fState != NULL) {
-		panthor_client_state_destroy(fState);
+	struct panthor_client_state *st = NULL;
+	if (fStateLock != NULL) {
+		IOLockLock(fStateLock);
+		st = fState;
 		fState = NULL;
+		IOLockUnlock(fStateLock);
+		panthor_client_state_release_uc(st);
+		IOLockFree(fStateLock);
+		fStateLock = NULL;
 	}
 	IOUserClient::free();
 }
@@ -4764,10 +5276,13 @@ IOReturn
 HakiosPanthorUserClient::clientMemoryForType(UInt32 type, IOOptionBits *options,
     IOMemoryDescriptor **memory)
 {
-	if (fState == NULL) {
+	struct panthor_client_state *st = retainState();
+	if (st == NULL) {
 		return kIOReturnNotOpen;
 	}
-	return panthor_client_map_memory(fState, (uint32_t)type, options, memory);
+	IOReturn ret = panthor_client_map_memory(st, (uint32_t)type, options, memory);
+	panthor_client_state_release_uc(st);
+	return ret;
 }
 
 IOReturn
@@ -4778,16 +5293,21 @@ HakiosPanthorUserClient::externalMethod(uint32_t selector, IOExternalMethodArgum
 	(void)target;
 	(void)reference;
 
-	if (args == NULL || fState == NULL) {
+	if (args == NULL) {
 		return kIOReturnBadArgument;
 	}
+	struct panthor_client_state *st = retainState();
+	if (st == NULL) {
+		return kIOReturnNotOpen;
+	}
 	size_t out_size = args->structureOutput != NULL ? (size_t)args->structureOutputSize : 0;
-	IOReturn ret = panthor_client_dispatch(fState, selector, args->structureInput,
+	IOReturn ret = panthor_client_dispatch(st, selector, args->structureInput,
 	    (size_t)args->structureInputSize, args->structureOutput,
 	    args->structureOutput != NULL ? &out_size : NULL);
 	if (args->structureOutput != NULL && ret == kIOReturnSuccess) {
 		args->structureOutputSize = (uint32_t)out_size;
 	}
+	panthor_client_state_release_uc(st);
 	return ret;
 }
 

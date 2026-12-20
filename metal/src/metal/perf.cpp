@@ -131,11 +131,13 @@ rwm_perf_report(uint64_t now)
 	void (*profile)(uint64_t *) = &rwa_draw_profile;
 	void (*submits)(uint64_t *) = &rwa_submit_profile;
 	if (submits != nullptr) {
+		static uint64_t blend_total = 0;
 		uint64_t sb[5] = { 0, 0, 0, 0, 0 };
 
 		submits(sb);
-		snprintf(line, sizeof(line), "rwm batches: %llu submitted, %llu us each; %llu blend shaders compiled; "
-			 "%llu shader variants compiled in %llu ms", sb[0], sb[0] ? sb[1] / 1000 / sb[0] : 0, sb[2], sb[3],
+		blend_total += sb[2];
+		snprintf(line, sizeof(line), "rwm batches: %llu submitted, %llu us each; %llu blend shaders compiled (%llu total); "
+			 "%llu shader variants compiled in %llu ms", sb[0], sb[0] ? sb[1] / 1000 / sb[0] : 0, sb[2], blend_total, sb[3],
 			 sb[4] / 1000000);
 		say(line);
 	}

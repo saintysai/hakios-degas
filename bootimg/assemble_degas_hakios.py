@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Assemble flat ARM64 Image (degas_hakios_flat.bin) for Xiaomi 14T (degas) — Run 10B (MT6897 Wi-Fi Phase 1 + Run 9I Mali/FPS) (Mali-G615 Metal + Mesa 26.2.5 + Panthor)."""
+"""Assemble flat ARM64 Image (degas_hakios_flat.bin) for Xiaomi 14T (degas) — Run 10C (MT6897 Wi-Fi Phase 1 + Run 9I Mali/FPS) (Mali-G615 Metal + Mesa 26.2.5 + Panthor)."""
 from __future__ import annotations
 
 import hashlib
@@ -27,10 +27,10 @@ FB_BASE = 0xFCC2F000
 FB_END = 0xFD919000
 
 ENTRY_OFFSET = 0x10000
-EXPECTED_EFI_SIZE = 10151936
-EXPECTED_EFI_SHA256 = "2694633e2ba835babef970304e2419d0b2b684023b432aba462360f9f0906d28"
+EXPECTED_EFI_SIZE = 10152960
+EXPECTED_EFI_SHA256 = "30afee6e345ee7592793dcfe0f95fc6619e07c742912f3566a1ba7d03072e90f"
 
-WORK = Path("/home/boxd/HakiOS-degas/work/degas-hakios-bootimg-10b")
+WORK = Path("/home/boxd/HakiOS-degas/work/degas-hakios-bootimg-10c")
 STUB_SRC = WORK / "degas_boot_stub.S"
 FD_PATH = WORK / "SILICIUM_UEFI_HAKIOS.fd"
 DXE_PATH = WORK / "DegasCheckpointDxe.efi"

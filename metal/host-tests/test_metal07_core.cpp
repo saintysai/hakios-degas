@@ -1305,7 +1305,10 @@ static void test_run10b_path_summary()
 	rwm_path_note_draw(RWM_PATH_BLIT, false, 25u);
 	char sbuf[256] = {};
 	assert(rwm_path_drain_summary(sbuf, sizeof(sbuf)) == true);
-	assert(strcmp(sbuf, "!rwm path_summary: pipes=1/1/1/0/1/1/1 draws=0/1/1/0/1/0/0 fail=1 rt2=25") == 0);
+	assert(strcmp(sbuf, "!rwm path_summary: pipes=1/1/1/0/1/1/1 draws=0/1/1/0/1/0/0 fail=1 rfail=0 rt2=25") == 0);
+	rwm_path_note_run_fail();
+	assert(rwm_path_drain_summary(sbuf, sizeof(sbuf)));
+	assert(strcmp(sbuf, "!rwm path_summary: pipes=0/0/0/0/0/0/0 draws=0/0/0/0/0/0/0 fail=0 rfail=1 rt2=25") == 0);
 	assert(rwm_path_drain_summary(sbuf, sizeof(sbuf)) == false);
 	printf("[PASS] test_run10b_path_summary (per-kind pipe/draw/fail/rt2 counters + OOB clamp + 5s dump)\n");
 }

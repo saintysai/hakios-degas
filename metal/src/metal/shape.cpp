@@ -188,6 +188,7 @@ rwm_blend_result(unsigned enabled_mask, unsigned write_masks)
 static unsigned g_path_pipes[RWM_PATH_KIND_COUNT];
 static unsigned g_path_draws[RWM_PATH_KIND_COUNT];
 static unsigned g_path_fails;
+static unsigned g_path_run_fails;
 static unsigned g_path_last_rt2_fmt;
 
 extern "C" void
@@ -214,6 +215,12 @@ rwm_path_note_draw(unsigned kind, bool ok, unsigned rt2_fmt)
 	}
 }
 
+extern "C" void
+rwm_path_note_run_fail(void)
+{
+	__atomic_fetch_add(&g_path_run_fails, 1u, __ATOMIC_RELAXED);
+}
+
 extern "C" bool
 rwm_path_drain_summary(char *buf, size_t len)
 {
@@ -225,16 +232,17 @@ rwm_path_drain_summary(char *buf, size_t len)
 		ptotal += pp[k] + pd[k];
 	}
 	const unsigned pfail = __atomic_exchange_n(&g_path_fails, 0u, __ATOMIC_RELAXED);
+	const unsigned prfail = __atomic_exchange_n(&g_path_run_fails, 0u, __ATOMIC_RELAXED);
 	const unsigned prt2 = __atomic_load_n(&g_path_last_rt2_fmt, __ATOMIC_RELAXED);
-	if (ptotal == 0 && pfail == 0) {
+	if (ptotal == 0 && pfail == 0 && prfail == 0) {
 		return false;
 	}
 	if (buf != nullptr && len > 0) {
 		snprintf(buf, len,
-			 "!rwm path_summary: pipes=%u/%u/%u/%u/%u/%u/%u draws=%u/%u/%u/%u/%u/%u/%u fail=%u rt2=%u",
+			 "!rwm path_summary: pipes=%u/%u/%u/%u/%u/%u/%u draws=%u/%u/%u/%u/%u/%u/%u fail=%u rfail=%u rt2=%u",
 			 pp[0], pp[1], pp[2], pp[3], pp[4], pp[5], pp[6],
 			 pd[0], pd[1], pd[2], pd[3], pd[4], pd[5], pd[6],
-			 pfail, prt2);
+			 pfail, prfail, prt2);
 	}
 	return true;
 }

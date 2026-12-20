@@ -214,6 +214,9 @@ rwm_run_works(struct rwa_device *device, struct rwm_work *const *works, unsigned
 			__atomic_fetch_add(&rwm_perf.draws, 1, __ATOMIC_RELAXED);
 			failed = rwm_run_draw(&w->draw, why, why_size);
 			if (failed != 0) {
+				if (w->draw.is_path) {
+					rwm_path_note_run_fail();
+				}
 				const bool unbound_uber_buf =
 				    strstr(why, "reads buffer") != nullptr && strstr(why, "were bound") != nullptr;
 
