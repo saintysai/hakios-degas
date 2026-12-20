@@ -2048,8 +2048,16 @@
  
 --- a/src/panfrost/lib/pan_desc.c
 +++ b/src/panfrost/lib/pan_desc.c
-@@ -1008,7 +1008,14 @@
-          cfg.internal_buffer_offset = cbuf_offset;
+@@ -1005,10 +1005,21 @@
+          cfg.clean_tile_write_enable =
+             pan_clean_tile_write_rt_enabled(clean_tile, idx);
+ #endif
+-         cfg.internal_buffer_offset = cbuf_offset;
++         /* Place non-existent targets at the end of the colour buffer allocation
++          * (matching pan_fb.c) so hardware bounds checking discards writes/reads
++          * instead of aliasing the next active render target in sparse MRTs.
++          */
++         cfg.internal_buffer_offset = rt ? cbuf_offset : fb->cbuf_allocation;
           cfg.clear = rt_clear(&fb->rts[idx]);
           cfg.dithering_enable = true;
 -         cfg.internal_format = MALI_COLOR_BUFFER_INTERNAL_FORMAT_R8G8B8A8;

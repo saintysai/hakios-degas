@@ -8048,6 +8048,22 @@ rwa_render_create(struct rwa_device *device,
 {
    RWA_GUARD();
    int64_t made_began = os_time_get_nano();
+
+   /* Snapshot and clear thread-local function constants up front before any early
+    * validation error returns so stale constants never leak across calls on this thread.
+    */
+   struct rwa_constant local_fc[RWA_MAX_CONSTANTS];
+   unsigned local_fc_count = next_fragment_count;
+   if (local_fc_count)
+      memcpy(local_fc, next_fragment_constants, local_fc_count * sizeof(*local_fc));
+   next_fragment_count = 0;
+
+   struct rwa_constant local_vc[RWA_MAX_CONSTANTS];
+   unsigned local_vc_count = next_vertex_count;
+   if (local_vc_count)
+      memcpy(local_vc, next_vertex_constants, local_vc_count * sizeof(*local_vc));
+   next_vertex_count = 0;
+
    if (!shape) {
       say(why, why_size, "a render pipeline with no attachment description");
       return NULL;
@@ -8213,20 +8229,7 @@ rwa_render_create(struct rwa_device *device,
    nir_shader *fs = NULL, *vs = NULL;
    bool unlocked = false;
 
-   /* Snapshot and clear thread-local function constants up front so stale constants
-    * never leak across rwa_render_create calls on this thread.
-    */
-   struct rwa_constant local_fc[RWA_MAX_CONSTANTS];
-   unsigned local_fc_count = next_fragment_count;
-   if (local_fc_count)
-      memcpy(local_fc, next_fragment_constants, local_fc_count * sizeof(*local_fc));
-   next_fragment_count = 0;
-
-   struct rwa_constant local_vc[RWA_MAX_CONSTANTS];
-   unsigned local_vc_count = next_vertex_count;
-   if (local_vc_count)
-      memcpy(local_vc, next_vertex_constants, local_vc_count * sizeof(*local_vc));
-   next_vertex_count = 0;
+   /* Thread-local function constants were already snapshotted & cleared above. */
 
    if (vertex_bitcode && vertex_size < 4) {
       say(why, why_size, "%zu bytes is not a vertex shader module", vertex_size);
@@ -8590,13 +8593,13 @@ rwa_render_create(struct rwa_device *device,
    render->rast = device->pipe->create_rasterizer_state(device->pipe,
       &(struct pipe_rasterizer_state){
          .cull_face = PIPE_FACE_NONE, .half_pixel_center = 1, .bottom_edge_rule = 1,
-         .depth_clip_near = 1, .depth_clip_far = 1, .clip_halfz = zs_format != 0,
+         .depth_clip_near = 1, .depth_clip_far = 1, .clip_halfz = 1,
          .multisample = samples > 1 });
    /* the same with the scissor test on, for a draw under -setScissorRect: */
    render->rast_scissor = device->pipe->create_rasterizer_state(device->pipe,
       &(struct pipe_rasterizer_state){
          .cull_face = PIPE_FACE_NONE, .half_pixel_center = 1, .bottom_edge_rule = 1,
-         .depth_clip_near = 1, .depth_clip_far = 1, .clip_halfz = zs_format != 0,
+         .depth_clip_near = 1, .depth_clip_far = 1, .clip_halfz = 1,
          .multisample = samples > 1, .scissor = 1 });
    if (!render->blend || !render->dsa || !render->rast) {
       say(why, why_size, "%s would not make the fixed render state", rwa_device_name(device));
@@ -9443,7 +9446,7 @@ rwa_render_draw(struct rwa_render *render, const struct rwa_draw *draw,
             return -1;
          }
          rast_cso = rwa_get_cached_rast(device, draw, draw->scissor != NULL,
-                                        zs_format != 0, samples > 1);
+                                        true, samples > 1);
          if (!rast_cso) {
             say(why, why_size, "%s would not make the rasterizer state for this draw",
                 rwa_device_name(device));

@@ -151,6 +151,9 @@ rwm_perf_report(uint64_t now)
 			say(line);
 		}
 	}
+	if (rwm_path_drain_summary(line, sizeof(line))) {
+		say(line);
+	}
 	memset(&p, 0, sizeof(p));
 	p.since = now;
 }

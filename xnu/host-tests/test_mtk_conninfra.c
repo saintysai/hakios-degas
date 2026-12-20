@@ -57,6 +57,41 @@ struct mock_hw {
 	bool     have_fwpack;
 	bool     have_mac;
 
+	/* Phase 2: MT6368 SID5 + WFSYS MMIO + ROM EMI mock */
+	uint8_t  pmic_s5[0x2000];
+	uint32_t pmic_s5_writes;
+	uint32_t rgu_wfsys_on;
+	uint32_t rgu_wf_cpu_rst;
+	uint32_t rgu_wf_sw_rst;
+	uint32_t cfg_on_pwrctl1;
+	uint32_t cfg_on_c2w_slp;
+	uint32_t cfg_on_c2w_rdy;
+	uint32_t clkgen_coex[2];
+	uint32_t host_wf_force_on;
+	uint32_t host_wfsys_pwr;
+	uint32_t host_mon_en;
+	uint32_t host_mon_sel;
+	uint32_t host_mon_out;
+	uint32_t host_irq_stat;
+	uint32_t wf_ip_ver;
+	uint32_t wf_rom_idx;
+	uint32_t wf_slpprot_rdy;
+	uint32_t wf_ls_ctl;
+	uint32_t wf_bus_remap;
+	uint32_t wf_remap0;
+	uint32_t wf_remapC;
+	uint32_t wf_wfdma[3];
+	uint32_t wf_emi_w0;
+	uint32_t wf_emi_date0;
+	uint32_t emi_writes;
+	bool     have_wf_rom_blob;
+	bool     wf_vcn33_mon_fail;
+	bool     wf_stall_pwr;
+	bool     wf_stall_slp;
+	bool     wf_stall_rom_idle;
+	bool     wf_stall_drv_own;
+	bool     wf_cpu_released;
+
 	/* Safety violation counters */
 	uint32_t forbidden_writes;
 	char     last_log[256];
@@ -101,6 +136,24 @@ mock_init_cold(struct mock_hw *m)
 	m->adie_op20_id = MTK_CONN_EXPECTED_ADIE_ID;
 	m->have_fwpack = true;
 	m->have_mac = true;
+
+	/* Cold MT6368 SID5 VCN33_2 + WFSYS defaults */
+	m->pmic_s5[MTK_PMIC_REG_VCN33_2_VOSEL] = 0x54; /* upper nibble 0x5 preserved, low 0x4 */
+	m->pmic_s5[MTK_PMIC_REG_VCN33_2_VOCAL] = 0x02;
+	m->pmic_s5[MTK_PMIC_REG_VCN33_2_CON0]  = 0x20; /* bits 0..1=0 */
+	m->pmic_s5[MTK_PMIC_REG_VCN33_2_MON]   = 0x00;
+	m->cfg_on_pwrctl1 = (1u << 16);
+	m->cfg_on_c2w_slp = 1u;
+	m->cfg_on_c2w_rdy = (1u << 29) | (1u << 31);
+	m->wf_slpprot_rdy = (1u << 23) | (1u << 21);
+	m->wf_ip_ver = 0x02050400u;
+	m->wf_rom_idx = 0x00000007u;
+	m->wf_wfdma[0] = 0x00000001u;
+	m->wf_wfdma[1] = 0x00000000u;
+	m->wf_wfdma[2] = 0x00000050u;
+	m->wf_emi_w0 = 0x20261220u;    /* LK preloaded by default */
+	m->wf_emi_date0 = 0x32303236u;
+	m->have_wf_rom_blob = true;
 }
 
 static int
@@ -125,6 +178,26 @@ mock_mmio_rd32(void *ctx, uint64_t pa, uint32_t *val)
 		return 0;
 	}
 	if (pa == MTK_CONN_HOST_OWN_PA) { *val = m->host_csr_own; return 0; }
+	if (pa == MTK_CONN_RGU_WFSYS_ON_PA) { *val = m->rgu_wfsys_on; return 0; }
+	if (pa == MTK_CONN_RGU_WF_CPU_RST_PA) { *val = m->rgu_wf_cpu_rst; return 0; }
+	if (pa == MTK_CONN_RGU_WF_SW_RST_PA) { *val = m->rgu_wf_sw_rst; return 0; }
+	if (pa == MTK_CONN_CFG_ON_PWRCTL1_PA) { *val = m->cfg_on_pwrctl1; return 0; }
+	if (pa == MTK_CONN_CFG_ON_C2W_SLP_PA) { *val = m->cfg_on_c2w_slp; return 0; }
+	if (pa == MTK_CONN_CFG_ON_C2W_RDY_PA) { *val = m->cfg_on_c2w_rdy; return 0; }
+	if (pa == MTK_CONN_HOST_WF_FORCE_ON_PA) { *val = m->host_wf_force_on; return 0; }
+	if (pa == MTK_CONN_HOST_WFSYS_PWR_PA) { *val = m->host_wfsys_pwr; return 0; }
+	if (pa == MTK_CONN_HOST_MON_EN_PA) { *val = m->host_mon_en; return 0; }
+	if (pa == MTK_CONN_HOST_MON_SEL_PA) { *val = m->host_mon_sel; return 0; }
+	if (pa == MTK_CONN_HOST_MON_OUT_PA) { *val = m->host_mon_out; return 0; }
+	if (pa == MTK_WF_TOP_CFG_IP_VER_PA) { *val = m->wf_ip_ver; return 0; }
+	if (pa == MTK_WF_TOP_CFG_ON_ROM_IDX_PA) { *val = m->wf_rom_idx; return 0; }
+	if (pa == MTK_WF_TOP_SLPPROT_RDY_PA) { *val = m->wf_slpprot_rdy; return 0; }
+	if (pa == MTK_WF_MCU_CONFG_LS_CTL_PA) { *val = m->wf_ls_ctl; return 0; }
+	if (pa == MTK_WF_AP2WF_REMAP1_0_PA) { *val = m->wf_remap0; return 0; }
+	if (pa == MTK_WF_AP2WF_REMAP1_C_PA) { *val = m->wf_remapC; return 0; }
+	if (pa == MTK_WF_WFDMA0_INT_STA_PA) { *val = m->wf_wfdma[0]; return 0; }
+	if (pa == MTK_WF_WFDMA0_INT_ENA_PA) { *val = m->wf_wfdma[1]; return 0; }
+	if (pa == MTK_WF_WFDMA0_GLO_CFG_PA) { *val = m->wf_wfdma[2]; return 0; }
 	m->forbidden_writes++;
 	return -1;
 }
@@ -194,6 +267,56 @@ mock_mmio_wr32(void *ctx, uint64_t pa, uint32_t val)
 			return 0;
 		}
 	}
+	if (pa == MTK_CONN_HOST_WF_FORCE_ON_PA) { m->host_wf_force_on = val; return 0; }
+	if (pa == MTK_CONN_CLKGEN_COEX0_PA) { m->clkgen_coex[0] = val; return 0; }
+	if (pa == MTK_CONN_CLKGEN_COEX1_PA) { m->clkgen_coex[1] = val; return 0; }
+	if (pa == MTK_CONN_RGU_WF_CPU_RST_PA) {
+		m->rgu_wf_cpu_rst = val;
+		if (val & 1u) {
+			m->wf_cpu_released = true;
+			if (!m->wf_stall_rom_idle) {
+				m->host_mon_out = MTK_WF_MCU_ROM_DONE_EXPECT;
+			}
+		} else {
+			m->host_mon_out = 0u;
+		}
+		return 0;
+	}
+	if (pa == MTK_CONN_CFG_ON_C2W_SLP_PA) {
+		m->cfg_on_c2w_slp = val;
+		if ((val & 1u) == 0u && !m->wf_stall_slp) {
+			m->cfg_on_c2w_rdy = 0u;
+			m->wf_slpprot_rdy = 0u;
+		} else if (val & 1u) {
+			m->cfg_on_c2w_rdy = (1u << 29) | (1u << 31);
+			m->wf_slpprot_rdy = (1u << 23) | (1u << 21);
+		}
+		return 0;
+	}
+	if (pa == MTK_CONN_RGU_WFSYS_ON_PA) {
+		assert((val & 0xffff0000u) == MTK_WF_RGU_KEY);
+		m->rgu_wfsys_on = val;
+		if ((val & (1u << 7)) && !m->wf_stall_pwr) {
+			m->host_wfsys_pwr |= (1u << 30);
+		} else if (!(val & (1u << 7))) {
+			m->host_wfsys_pwr &= ~(1u << 30);
+		}
+		return 0;
+	}
+	if (pa == MTK_CONN_RGU_WF_SW_RST_PA) { m->rgu_wf_sw_rst = val; return 0; }
+	if (pa == MTK_WF_MCU_CONFG_LS_CTL_PA) { m->wf_ls_ctl = val; return 0; }
+	if (pa == MTK_WF_MCU_BUS_REMAP_PA) { m->wf_bus_remap = val; return 0; }
+	if (pa == MTK_WF_AP2WF_REMAP1_0_PA) { m->wf_remap0 = val; return 0; }
+	if (pa == MTK_WF_AP2WF_REMAP1_C_PA) { m->wf_remapC = val; return 0; }
+	if (pa == MTK_CONN_HOST_MON_EN_PA) { m->host_mon_en = val; return 0; }
+	if (pa == MTK_CONN_HOST_MON_SEL_PA) { m->host_mon_sel = val; return 0; }
+	if (pa == MTK_CONN_HOST_LPCTL_PA) {
+		if ((val & (1u << 1)) && !m->wf_stall_drv_own) {
+			m->host_csr_own &= ~(1u << 2);
+		}
+		return 0;
+	}
+	if (pa == MTK_CONN_HOST_IRQ_STAT_PA) { m->host_irq_stat = val; return 0; }
 	m->forbidden_writes++;
 	return -1;
 }
@@ -208,18 +331,34 @@ static int
 mock_pmif_rd8(void *ctx, uint8_t sid, uint16_t reg, uint8_t *val)
 {
 	struct mock_hw *m = (struct mock_hw *)ctx;
-	if (sid != MTK_CONN_PMIC_SID_MT6363 || reg >= sizeof(m->pmic)) {
-		m->forbidden_writes++;
-		return -1;
+	if (sid == MTK_CONN_PMIC_SID_MT6363 && reg < sizeof(m->pmic)) {
+		*val = m->pmic[reg];
+		return 0;
 	}
-	*val = m->pmic[reg];
-	return 0;
+	if (sid == MTK_CONN_PMIC_SID_MT6368 && reg < sizeof(m->pmic_s5)) {
+		*val = m->pmic_s5[reg];
+		return 0;
+	}
+	m->forbidden_writes++;
+	return -1;
 }
 
 static int
 mock_pmif_wr8_verified(void *ctx, uint8_t sid, uint16_t reg, uint8_t val)
 {
 	struct mock_hw *m = (struct mock_hw *)ctx;
+	if (sid == MTK_CONN_PMIC_SID_MT6368 && reg < sizeof(m->pmic_s5)) {
+		if (reg != MTK_PMIC_REG_VCN33_2_VOSEL && reg != MTK_PMIC_REG_VCN33_2_CON0) {
+			m->forbidden_writes++;
+			return -1;
+		}
+		m->pmic_s5_writes++;
+		m->pmic_s5[reg] = val;
+		if (reg == MTK_PMIC_REG_VCN33_2_CON0) {
+			m->pmic_s5[MTK_PMIC_REG_VCN33_2_MON] = ((val & 1u) && !m->wf_vcn33_mon_fail) ? 0x01u : 0x00u;
+		}
+		return 0;
+	}
 	if (sid != MTK_CONN_PMIC_SID_MT6363 || reg >= sizeof(m->pmic)) {
 		m->forbidden_writes++;
 		return -1;
@@ -317,6 +456,43 @@ mock_log_line(void *ctx, const char *line)
 	snprintf(m->last_log, sizeof(m->last_log), "%s", line);
 }
 
+static const uint8_t k_fake_wf_rom[64] = {
+	0x77, 0x66, 0x37, 0x30, 0x11, 0x22, 0x33, 0x44,
+	0x55, 0x66, 0x77, 0x88, 0x99, 0xaa, 0xbb, 0xcc,
+};
+
+static const uint8_t *
+mock_fwpack_read(void *ctx, const char *name, uint64_t *size_out)
+{
+	struct mock_hw *m = (struct mock_hw *)ctx;
+	if (!m->have_wf_rom_blob) return NULL;
+	if (strcmp(name, "soc7_0_ram_wmmcu_1b_t_1_hdr.bin") == 0) {
+		*size_out = sizeof(k_fake_wf_rom);
+		return k_fake_wf_rom;
+	}
+	return NULL;
+}
+
+static int
+mock_emi_rd32(void *ctx, uint32_t rel_off, uint32_t *val)
+{
+	struct mock_hw *m = (struct mock_hw *)ctx;
+	if (rel_off == 0u) { *val = m->wf_emi_w0; return 0; }
+	if (rel_off == MTK_WF_DATE_REL_OFS) { *val = m->wf_emi_date0; return 0; }
+	*val = 0u;
+	return 0;
+}
+
+static int
+mock_emi_wr32(void *ctx, uint32_t rel_off, uint32_t val)
+{
+	struct mock_hw *m = (struct mock_hw *)ctx;
+	m->emi_writes++;
+	if (rel_off == 0u) { m->wf_emi_w0 = val; }
+	if (rel_off == MTK_WF_DATE_REL_OFS) { m->wf_emi_date0 = val; }
+	return 0;
+}
+
 static void
 bind_mock(struct mock_hw *m, struct mtk_conninfra_host_ops *ops)
 {
@@ -330,6 +506,9 @@ bind_mock(struct mock_hw *m, struct mtk_conninfra_host_ops *ops)
 	ops->smc_call = mock_smc_call;
 	ops->delay_us = mock_delay_us;
 	ops->fwpack_find = mock_fwpack_find;
+	ops->fwpack_read = mock_fwpack_read;
+	ops->emi_rd32 = mock_emi_rd32;
+	ops->emi_wr32 = mock_emi_wr32;
 	ops->get_mac = mock_get_mac;
 	ops->log_line = mock_log_line;
 	mtk_conninfra_host_reset_state();
@@ -483,6 +662,85 @@ main(void)
 	mtk_conninfra_run_quiesce();
 	assert(m.mmio_writes == 0 && m.pmic_writes == 0 && m.smc_count == 0);
 
-	printf("ALL 13 test_mtk_conninfra ASSERTION SUITES PASSED (0 forbidden writes)!\n");
+	/* 14. Phase 2 mode=2 RO audit: reads MT6368 VCN33_2 + EMI, ZERO SID5/WFSYS writes */
+	mock_init_cold(&m);
+	bind_mock(&m, &ops);
+	assert(mtk_conninfra_run_probe(2, &r) == 0);
+	assert(r.code == MTK_WIFI_OK && r.ext_ok && r.wf_emi_preloaded && r.wf_emi_w0 == 0x20261220u);
+	assert(r.wf_vcn33_before[0] == 0x54 && r.wf_vcn33_before[2] == 0x20);
+	assert(m.pmic_s5_writes == 0u && m.emi_writes == 0u && !r.wf_top_owned && !r.wf_vcn33_owned);
+	assert(r.conn_restored && r.pins_restored && r.rf_restored && m.forbidden_writes == 0u);
+
+	/* 15. Phase 2 mode=3 happy path (LK-preloaded ROM EMI) + full reverse unwind */
+	mock_init_cold(&m);
+	bind_mock(&m, &ops);
+	assert(mtk_conninfra_run_probe(3, &r) == 0);
+	assert(r.code == MTK_WIFI_OK && r.wf_ok && r.wf_ip_ver == 0x02050400u && r.wf_monflg == MTK_WF_MCU_ROM_DONE_EXPECT);
+	assert(r.wf_wfdma_glo == 0x00000050u && m.wf_cpu_released && m.emi_writes == 0u);
+	assert(r.wf_top_restored && r.wf_vcn33_restored && r.conn_restored && r.pins_restored && r.rf_restored);
+	assert((m.rgu_wfsys_on & (1u << 7)) == 0u && (m.rgu_wf_cpu_rst & 1u) == 0u && (m.cfg_on_c2w_slp & 1u) == 1u);
+	assert(m.pmic_s5[MTK_PMIC_REG_VCN33_2_VOSEL] == 0x54 && m.pmic_s5[MTK_PMIC_REG_VCN33_2_CON0] == 0x20);
+	assert(m.forbidden_writes == 0u);
+
+	/* 16. Phase 2 mode=3 happy path with empty EMI -> stages fwpack ROM + clears coredump + unwind */
+	mock_init_cold(&m);
+	m.wf_emi_w0 = 0u;
+	m.wf_emi_date0 = 0u;
+	bind_mock(&m, &ops);
+	assert(mtk_conninfra_run_probe(3, &r) == 0);
+	assert(r.code == MTK_WIFI_OK && r.wf_ok && !r.wf_emi_preloaded && m.emi_writes > 24000u && r.wf_emi_w0 == 0x30376677u);
+	assert(r.wf_top_restored && r.wf_vcn33_restored && r.conn_restored && r.pins_restored && r.rf_restored);
+	assert(m.forbidden_writes == 0u);
+
+	/* 17. Phase 2 fault injection: VCN33_2_MON fails -> full restore */
+	mock_init_cold(&m);
+	m.wf_vcn33_mon_fail = true;
+	bind_mock(&m, &ops);
+	assert(mtk_conninfra_run_probe(3, &r) != 0);
+	assert(r.code == MTK_WIFI_ERR_WF_VCN33 && !r.wf_top_owned && r.wf_vcn33_restored);
+	assert(m.pmic_s5[MTK_PMIC_REG_VCN33_2_VOSEL] == 0x54 && m.pmic_s5[MTK_PMIC_REG_VCN33_2_CON0] == 0x20);
+	assert(r.conn_restored && r.pins_restored && r.rf_restored && m.forbidden_writes == 0u);
+
+	/* 18. Phase 2 fault injection: WFSYS_RGU_OFF timeout -> full reverse unwind */
+	mock_init_cold(&m);
+	m.wf_stall_pwr = true;
+	bind_mock(&m, &ops);
+	assert(mtk_conninfra_run_probe(3, &r) != 0);
+	assert(r.code == MTK_WIFI_ERR_WF_PWR_TIMEOUT && r.wf_top_restored && r.wf_vcn33_restored);
+	assert(r.conn_restored && r.pins_restored && r.rf_restored && m.forbidden_writes == 0u);
+
+	/* 19. Phase 2 fault injection: WFSYS sleep protect timeout -> full reverse unwind */
+	mock_init_cold(&m);
+	m.wf_stall_slp = true;
+	bind_mock(&m, &ops);
+	assert(mtk_conninfra_run_probe(3, &r) != 0);
+	assert(r.code == MTK_WIFI_ERR_WF_SLP_TIMEOUT && r.wf_top_restored && r.wf_vcn33_restored);
+	assert(r.conn_restored && r.pins_restored && r.rf_restored && m.forbidden_writes == 0u);
+
+	/* 20. Phase 2 fault injection: empty EMI & no fwpack ROM -> abort BEFORE WF CPU release + unwind */
+	mock_init_cold(&m);
+	m.wf_emi_w0 = 0u;
+	m.have_wf_rom_blob = false;
+	bind_mock(&m, &ops);
+	assert(mtk_conninfra_run_probe(3, &r) != 0);
+	assert(r.code == MTK_WIFI_ERR_WF_NO_ROM && !m.wf_cpu_released && r.wf_top_restored && r.wf_vcn33_restored);
+	assert(r.conn_restored && r.pins_restored && r.rf_restored && m.forbidden_writes == 0u);
+
+	/* 21. Phase 2 fault injection: WF-M2 0x1D1E timeout & WF-M3 BN0_LPCTL timeout -> full reverse unwind */
+	mock_init_cold(&m);
+	m.wf_stall_rom_idle = true;
+	bind_mock(&m, &ops);
+	assert(mtk_conninfra_run_probe(3, &r) != 0);
+	assert(r.code == MTK_WIFI_ERR_WF_ROM_IDLE && r.wf_top_restored && r.wf_vcn33_restored);
+	assert(r.conn_restored && r.pins_restored && r.rf_restored && m.forbidden_writes == 0u);
+
+	mock_init_cold(&m);
+	m.wf_stall_drv_own = true;
+	bind_mock(&m, &ops);
+	assert(mtk_conninfra_run_probe(3, &r) != 0);
+	assert(r.code == MTK_WIFI_ERR_WF_DRV_OWN && r.wf_top_restored && r.wf_vcn33_restored);
+	assert(r.conn_restored && r.pins_restored && r.rf_restored && m.forbidden_writes == 0u);
+
+	printf("ALL 21 test_mtk_conninfra ASSERTION SUITES PASSED (0 forbidden writes)!\n");
 	return 0;
 }

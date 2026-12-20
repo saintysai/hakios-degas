@@ -182,3 +182,59 @@ rwm_blend_result(unsigned enabled_mask, unsigned write_masks)
 		rwm_print("  ... and that is the %lu'th pipeline it made that of\n", *times);
 	}
 }
+
+#include <cstdio>
+
+static unsigned g_path_pipes[RWM_PATH_KIND_COUNT];
+static unsigned g_path_draws[RWM_PATH_KIND_COUNT];
+static unsigned g_path_fails;
+static unsigned g_path_last_rt2_fmt;
+
+extern "C" void
+rwm_path_note_pipe(unsigned kind)
+{
+	if (kind >= RWM_PATH_KIND_COUNT) {
+		kind = RWM_PATH_OTHER;
+	}
+	__atomic_fetch_add(&g_path_pipes[kind], 1u, __ATOMIC_RELAXED);
+}
+
+extern "C" void
+rwm_path_note_draw(unsigned kind, bool ok, unsigned rt2_fmt)
+{
+	if (kind >= RWM_PATH_KIND_COUNT) {
+		kind = RWM_PATH_OTHER;
+	}
+	__atomic_fetch_add(&g_path_draws[kind], 1u, __ATOMIC_RELAXED);
+	if (!ok) {
+		__atomic_fetch_add(&g_path_fails, 1u, __ATOMIC_RELAXED);
+	}
+	if (rt2_fmt != 0) {
+		__atomic_store_n(&g_path_last_rt2_fmt, rt2_fmt, __ATOMIC_RELAXED);
+	}
+}
+
+extern "C" bool
+rwm_path_drain_summary(char *buf, size_t len)
+{
+	unsigned pp[RWM_PATH_KIND_COUNT], pd[RWM_PATH_KIND_COUNT];
+	unsigned ptotal = 0;
+	for (unsigned k = 0; k < RWM_PATH_KIND_COUNT; k++) {
+		pp[k] = __atomic_exchange_n(&g_path_pipes[k], 0u, __ATOMIC_RELAXED);
+		pd[k] = __atomic_exchange_n(&g_path_draws[k], 0u, __ATOMIC_RELAXED);
+		ptotal += pp[k] + pd[k];
+	}
+	const unsigned pfail = __atomic_exchange_n(&g_path_fails, 0u, __ATOMIC_RELAXED);
+	const unsigned prt2 = __atomic_load_n(&g_path_last_rt2_fmt, __ATOMIC_RELAXED);
+	if (ptotal == 0 && pfail == 0) {
+		return false;
+	}
+	if (buf != nullptr && len > 0) {
+		snprintf(buf, len,
+			 "!rwm path_summary: pipes=%u/%u/%u/%u/%u/%u/%u draws=%u/%u/%u/%u/%u/%u/%u fail=%u rt2=%u",
+			 pp[0], pp[1], pp[2], pp[3], pp[4], pp[5], pp[6],
+			 pd[0], pd[1], pd[2], pd[3], pd[4], pd[5], pd[6],
+			 pfail, prt2);
+	}
+	return true;
+}

@@ -1290,6 +1290,26 @@ static void test_run9g_regressions()
 	printf("[PASS] test_run9g_regressions (queue_depth=3, backboardd-only async, COPY_BACK no-clobber, surfaces 0->1 lock order)\n");
 }
 
+static void test_run10b_path_summary()
+{
+	memset(&rwm_perf, 0, sizeof(rwm_perf));
+	rwm_perf.since = 1000000000ull;
+	rwm_path_note_pipe(RWM_PATH_CLEAR);
+	rwm_path_note_pipe(RWM_PATH_RECT);
+	rwm_path_note_pipe(RWM_PATH_CUBIC);
+	rwm_path_note_pipe(RWM_PATH_BLIT);
+	rwm_path_note_pipe(RWM_PATH_BLIT_EO);
+	rwm_path_note_pipe(99u);
+	rwm_path_note_draw(RWM_PATH_RECT, true, 25u);
+	rwm_path_note_draw(RWM_PATH_CUBIC, true, 25u);
+	rwm_path_note_draw(RWM_PATH_BLIT, false, 25u);
+	char sbuf[256] = {};
+	assert(rwm_path_drain_summary(sbuf, sizeof(sbuf)) == true);
+	assert(strcmp(sbuf, "!rwm path_summary: pipes=1/1/1/0/1/1/1 draws=0/1/1/0/1/0/0 fail=1 rt2=25") == 0);
+	assert(rwm_path_drain_summary(sbuf, sizeof(sbuf)) == false);
+	printf("[PASS] test_run10b_path_summary (per-kind pipe/draw/fail/rt2 counters + OOB clamp + 5s dump)\n");
+}
+
 int main()
 {
 	test_big_stack_worker();
@@ -1304,6 +1324,7 @@ int main()
 	test_nocopy_layout_buffer_texture_and_console_gate();
 	test_slab_suballocator_lifecycle_and_concurrency();
 	test_run9g_regressions();
-	printf("ALL 12 METAL-09G HOST TEST SUITES PASSED!\n");
+	test_run10b_path_summary();
+	printf("ALL 13 METAL-10B HOST TEST SUITES PASSED!\n");
 	return 0;
 }

@@ -58,6 +58,19 @@ extern struct rwm_perf rwm_perf;
 uint64_t rwm_ns(void);
 uint64_t rwm_thread_cpu_ns(void);
 void rwm_perf_report(uint64_t now);
+enum {
+	RWM_PATH_CLEAR = 0,
+	RWM_PATH_RECT = 1,
+	RWM_PATH_CUBIC = 2,
+	RWM_PATH_STROKE = 3,
+	RWM_PATH_BLIT = 4,
+	RWM_PATH_BLIT_EO = 5,
+	RWM_PATH_OTHER = 6,
+	RWM_PATH_KIND_COUNT = 7,
+};
+void rwm_path_note_pipe(unsigned kind);
+void rwm_path_note_draw(unsigned kind, bool ok, unsigned rt2_fmt);
+bool rwm_path_drain_summary(char *buf, size_t len);
 
 /*
  * The compiler library's calls. Required: device_open, compute_create, dispatch, texture_create,

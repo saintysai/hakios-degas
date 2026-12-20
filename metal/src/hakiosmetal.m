@@ -632,9 +632,11 @@ gpu_param(io_connect_t gpu, uint32_t which, uint64_t *value)
 	int _responsibleProcess;   /* as on the buffer: accounting, not behaviour */
 	uint64_t _uniqueIdentifier;
 	BOOL _isDrawable;
+	NSUInteger _storageMode;
 	MTLTextureSwizzleChannels _swizzle;
 }
 - (void)setHakiosIsDrawable:(BOOL)d;
+- (void)hakiosSetStorageMode:(NSUInteger)mode;
 - (void)hakiosSetSwizzle:(MTLTextureSwizzleChannels)swizzle;
 - (void)hakiosSetDeallocator:(void (^)(void *, NSUInteger))deallocator
 		       bytes:(void *)bytes
@@ -745,19 +747,71 @@ rw_setter_signature(SEL sel)
 static void
 rw_forward_setter(id self, NSInvocation *invocation)
 {
-	RW_ONCE("darwin27 accounting setter -[%s %s] ignored (not kept)\n",
-	        class_getName(object_getClass(self)), sel_getName([invocation selector]));
+	static Class seen_cls[16];
+	static SEL seen_sel[16];
+	static unsigned seen_count = 0;
+	Class cls = object_getClass(self);
+	SEL sel = [invocation selector];
+	unsigned n = __atomic_load_n(&seen_count, __ATOMIC_ACQUIRE);
+	unsigned limit = n < 16u ? n : 16u;
+	for (unsigned i = 0; i < limit; i++) {
+		if (seen_cls[i] == cls && seen_sel[i] == sel) {
+			return;
+		}
+	}
+	if (n < 16u) {
+		unsigned slot = __atomic_fetch_add(&seen_count, 1u, __ATOMIC_ACQ_REL);
+		if (slot < 16u) {
+			seen_cls[slot] = cls;
+			seen_sel[slot] = sel;
+			char sline[192];
+			snprintf(sline, sizeof(sline),
+			         "!rwm ignored_setter[%u] %s: -[%s %s]",
+			         slot, getprogname() ? getprogname() : "?",
+			         class_getName(cls), sel_getName(sel));
+			sysctlbyname("kern.hakios.say", NULL, NULL, sline, strlen(sline));
+		}
+	}
 }
 
 static unsigned
 rw_clean_texture_usage(NSUInteger raw)
 {
-	if (raw & ~(NSUInteger)0x1fu) {
-		RW_ONCE("texture usage %#lx contains private/extended bits outside 0x1f; stripped\n",
+	/* air_metal.c validates against 0x1|0x2|0x4|0x10 == 0x17 (bit 0x8 and >=0x20 are rejected) */
+	const NSUInteger known = 0x17u;
+	if (raw & ~known) {
+		RW_ONCE("texture usage %#lx contains private/extended bits outside 0x17; stripped\n",
 		        (unsigned long)raw);
-		raw &= (NSUInteger)0x1fu;
+		raw &= known;
 	}
 	return (unsigned)raw;
+}
+
+static unsigned
+rw_path_kind(const char *name)
+{
+	if (name == NULL) {
+		return RWM_PATH_OTHER;
+	}
+	if (strstr(name, "path_clear") != NULL) {
+		return RWM_PATH_CLEAR;
+	}
+	if (strstr(name, "path_rect") != NULL) {
+		return RWM_PATH_RECT;
+	}
+	if (strstr(name, "path_cubic") != NULL) {
+		return RWM_PATH_CUBIC;
+	}
+	if (strstr(name, "path_stroke") != NULL) {
+		return RWM_PATH_STROKE;
+	}
+	if (strstr(name, "path_blit_eo") != NULL || strstr(name, "_eo_") != NULL) {
+		return RWM_PATH_BLIT_EO;
+	}
+	if (strstr(name, "path_blit") != NULL) {
+		return RWM_PATH_BLIT;
+	}
+	return RWM_PATH_OTHER;
 }
 
 @interface HakiosMetalFence : NSObject <MTLFence> {
@@ -2187,13 +2241,16 @@ rw_is_ca_draw_label(NSString *label)
 		    (vert_cstr != NULL && strstr(vert_cstr, "path_") != NULL) ||
 		    (frag_cstr != NULL && strstr(frag_cstr, "path_") != NULL)) {
 			is_path_pipe = YES;
-			static unsigned path_pipe_logs = 0;
-			const unsigned idx = __atomic_fetch_add(&path_pipe_logs, 1, __ATOMIC_RELAXED);
-			if (idx < 12) {
+			const char *kname = frag_cstr ? frag_cstr : (vert_cstr ? vert_cstr : label);
+			const unsigned pkind = rw_path_kind(kname);
+			rwm_path_note_pipe(pkind);
+			static unsigned path_pipe_kind_logs[RWM_PATH_KIND_COUNT];
+			const unsigned kidx = __atomic_fetch_add(&path_pipe_kind_logs[pkind], 1u, __ATOMIC_RELAXED);
+			if (kidx < 4u) {
 				char pline[320];
 				snprintf(pline, sizeof(pline),
-				         "!rwm path_pipe[%u] %s: v=%s f=%s cc=%u fmt=%u/%u/%u be=%u/%u/%u wm=%x/%x/%x rt2b=%u:%u/%u,%u:%u/%u rbm=%x rwm=%x",
-				         idx, getprogname() ? getprogname() : "?",
+				         "!rwm path_pipe[k%u.%u] %s: v=%s f=%s cc=%u fmt=%u/%u/%u be=%u/%u/%u wm=%x/%x/%x rt2b=%u:%u/%u,%u:%u/%u rbm=%x rwm=%x",
+				         pkind, kidx, getprogname() ? getprogname() : "?",
 				         vert_cstr ? vert_cstr : (label ? label : "?"),
 				         frag_cstr ? frag_cstr : "?",
 				         shape.color_count,
@@ -2444,11 +2501,16 @@ rw_is_ca_draw_label(NSString *label)
 	HakiosMetalTexture *made = [[HakiosMetalTexture alloc] initWithHakiosDevice:self
 									     texture:texture
 									       shape:&shape];
-	if (made != nil && [descriptor respondsToSelector:@selector(swizzle)]) {
-		MTLTextureSwizzleChannels sw = [descriptor swizzle];
-		if (sw.red != MTLTextureSwizzleRed || sw.green != MTLTextureSwizzleGreen ||
-		    sw.blue != MTLTextureSwizzleBlue || sw.alpha != MTLTextureSwizzleAlpha) {
-			[made hakiosSetSwizzle:sw];
+	if (made != nil) {
+		if ([descriptor respondsToSelector:@selector(storageMode)]) {
+			[made hakiosSetStorageMode:[descriptor storageMode]];
+		}
+		if ([descriptor respondsToSelector:@selector(swizzle)]) {
+			MTLTextureSwizzleChannels sw = [descriptor swizzle];
+			if (sw.red != MTLTextureSwizzleRed || sw.green != MTLTextureSwizzleGreen ||
+			    sw.blue != MTLTextureSwizzleBlue || sw.alpha != MTLTextureSwizzleAlpha) {
+				[made hakiosSetSwizzle:sw];
+			}
 		}
 	}
 	return made;
@@ -3104,6 +3166,9 @@ rw_is_ca_draw_label(NSString *label)
 
 	if (made != nil) {
 		[made setHakiosIsDrawable:YES];
+		if ([d respondsToSelector:@selector(storageMode)]) {
+			[made hakiosSetStorageMode:[d storageMode]];
+		}
 		if ([d respondsToSelector:@selector(swizzle)]) {
 			MTLTextureSwizzleChannels sw = [d swizzle];
 			const BOOL all_zero = (sw.red == 0 && sw.green == 0 && sw.blue == 0 && sw.alpha == 0);
@@ -3600,6 +3665,7 @@ rw_is_ca_draw_label(NSString *label)
 		return nil;
 	}
 	_owner = device;
+	_storageMode = rwm_texture_shape(_core)->sample_count > 1 ? 2u : 0u;
 	_swizzle = MTLTextureSwizzleChannelsMake(MTLTextureSwizzleRed, MTLTextureSwizzleGreen,
 						 MTLTextureSwizzleBlue, MTLTextureSwizzleAlpha);
 	return self;
@@ -3658,6 +3724,7 @@ rw_is_ca_draw_label(NSString *label)
 	}
 	_core = core;
 	_owner = device;
+	_storageMode = rwm_texture_shape(_core)->sample_count > 1 ? 2u : 0u;
 	_swizzle = MTLTextureSwizzleChannelsMake(MTLTextureSwizzleRed, MTLTextureSwizzleGreen,
 						 MTLTextureSwizzleBlue, MTLTextureSwizzleAlpha);
 	return self;
@@ -3722,12 +3789,10 @@ rw_is_ca_draw_label(NSString *label)
  * two calls the compiler library refuses on a multisample texture (and refuses because
  * neither side can give the samples of a texel a defined order through a map). So the
  * storage mode this reports and the calls that work on it say the same thing. */
-- (NSUInteger)storageMode
-{
-	return rwm_texture_shape(_core)->sample_count > 1 ? 2 : 0;   /* MTLStorageModePrivate : Shared */
-}
+- (void)hakiosSetStorageMode:(NSUInteger)mode { _storageMode = mode; }
+- (NSUInteger)storageMode          { return _storageMode; }
 - (NSUInteger)cpuCacheMode         { return 1; }
-- (NSUInteger)resourceOptions      { return 0; }
+- (NSUInteger)resourceOptions      { return (_storageMode << 4); }
 - (NSUInteger)hazardTrackingMode   { return 0; }
 - (NSUInteger)allocatedSize        { return 0; }   /* not accounted for yet, and says so */
 /* MTLPurgeableStateNonVolatile, for the reason written over the buffer's own: a texture of
@@ -3836,6 +3901,7 @@ rw_is_ca_draw_label(NSString *label)
 
 	if (view != nil) {
 		[view setHakiosIsDrawable:_isDrawable];
+		[view hakiosSetStorageMode:_storageMode];
 		if (_swizzle.red != MTLTextureSwizzleRed || _swizzle.green != MTLTextureSwizzleGreen ||
 		    _swizzle.blue != MTLTextureSwizzleBlue || _swizzle.alpha != MTLTextureSwizzleAlpha) {
 			[view hakiosSetSwizzle:_swizzle];
@@ -5673,26 +5739,30 @@ rw_completions_queue(void)
 	const bool recorded_ok = rwm_render_draw(&_state, &call, &work->core);
 	if (_state.pipeline != nil && [(HakiosMetalRenderPipeline *)_state.pipeline hakiosIsPathPipeline]) {
 		const char *pname = [(HakiosMetalRenderPipeline *)_state.pipeline hakiosPathName];
-		static unsigned path_draw_logs = 0;
-		const unsigned didx = __atomic_fetch_add(&path_draw_logs, 1, __ATOMIC_RELAXED);
-		if (didx < 16) {
-			const unsigned rt0_fmt = (_state.color_count > 0 && _state.color[0].core != NULL)
-			    ? rwm_texture_shape(_state.color[0].core)->pixel_format : 0;
-			const unsigned rt1_fmt = (_state.color_count > 1 && _state.color[1].core != NULL)
-			    ? rwm_texture_shape(_state.color[1].core)->pixel_format : 0;
-			const unsigned rt2_fmt = (_state.color_count > 2 && _state.color[2].core != NULL)
-			    ? rwm_texture_shape(_state.color[2].core)->pixel_format : 0;
+		const unsigned pkind = rw_path_kind(pname);
+		const unsigned rt0_fmt = (_state.color_count > 0 && _state.color[0].core != NULL)
+		    ? rwm_texture_shape(_state.color[0].core)->pixel_format : 0;
+		const unsigned rt1_fmt = (_state.color_count > 1 && _state.color[1].core != NULL)
+		    ? rwm_texture_shape(_state.color[1].core)->pixel_format : 0;
+		const unsigned rt2_fmt = (_state.color_count > 2 && _state.color[2].core != NULL)
+		    ? rwm_texture_shape(_state.color[2].core)->pixel_format : 0;
+		rwm_path_note_draw(pkind, recorded_ok, rt2_fmt);
+		static unsigned path_draw_kind_logs[RWM_PATH_KIND_COUNT];
+		static unsigned path_draw_fail_logs = 0;
+		const unsigned didx = __atomic_fetch_add(&path_draw_kind_logs[pkind], 1u, __ATOMIC_RELAXED);
+		const BOOL log_fail = !recorded_ok && (__atomic_fetch_add(&path_draw_fail_logs, 1u, __ATOMIC_RELAXED) < 8u);
+		if (didx < 4u || log_fail) {
 			char dline[280];
 			snprintf(dline, sizeof(dline),
-			         "!rwm path_draw[%u] %s %s: prim=%lu v=%lu+%lu inst=%lu+%lu cc=%u rt=%u/%u/%u clr=%x/%d cull=%u/%u/%u ok=%d",
-			         didx, getprogname() ? getprogname() : "?", pname,
+			         "!rwm path_draw[k%u.%u] %s %s: prim=%lu v=%lu+%lu inst=%lu+%lu cc=%u rt=%u/%u/%u clr=%x/%d cull=%u/%u/%u ok=%d",
+			         pkind, didx, getprogname() ? getprogname() : "?", pname,
 			         (unsigned long)primitive, (unsigned long)start, (unsigned long)count,
 			         (unsigned long)instances, (unsigned long)baseInstance,
 			         _state.color_count, rt0_fmt, rt1_fmt, rt2_fmt,
 			         _state.color_clear_mask, _state.clears ? 1 : 0, _state.raster_valid ? 1u : 0u, _state.cull_mode, _state.front_ccw, recorded_ok ? 1 : 0);
 			sysctlbyname("kern.hakios.say", NULL, NULL, dline, strlen(dline));
 		}
-		if (didx < 8 && (strstr(pname, "cubic") != NULL || strstr(pname, "rect") != NULL || strstr(pname, "blit") != NULL)) {
+		if (didx < 3u && (pkind == RWM_PATH_RECT || pkind == RWM_PATH_CUBIC || pkind == RWM_PATH_STROKE || pkind == RWM_PATH_BLIT || pkind == RWM_PATH_BLIT_EO)) {
 			float vb2[6] = {0}, vb5[4] = {0}, vb1[6] = {0}, fb1[4] = {0};
 			int has_vb2 = 0, has_vb5 = 0, has_vb1 = 0, has_fb1 = 0;
 			if (_state.vertex_count > 2 && _state.vertex[2].object != NULL) {

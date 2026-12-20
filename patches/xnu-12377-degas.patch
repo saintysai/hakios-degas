@@ -489,7 +489,7 @@ index e85d8ee..d9d2613 100644
  	}
  	if (looks < 60) {
 diff --git a/iokit/Kernel/MiniIOMobileFramebuffer.cpp b/iokit/Kernel/MiniIOMobileFramebuffer.cpp
-index 0a76016..e087410 100644
+index 0a76016..a4068e4 100644
 --- a/iokit/Kernel/MiniIOMobileFramebuffer.cpp
 +++ b/iokit/Kernel/MiniIOMobileFramebuffer.cpp
 @@ -27,6 +27,8 @@
@@ -543,7 +543,16 @@ index 0a76016..e087410 100644
  static TUNABLE(uint32_t, gOnTheBeat, "fb_beat", 0);
  /*
   * Boot-arg fb_double=1: the frame is scaled into a copy in ordinary memory first and copied to the
-@@ -204,13 +225,24 @@ static TUNABLE(uint32_t, gYUV, "fb_yuv", 1);
+@@ -173,6 +194,8 @@ static TUNABLE(uint32_t, gOnTheBeat, "fb_beat", 0);
+  * frames took over 16.7 ms, the copy's memory traffic beside the GPU's. Off by default.
+  */
+ static TUNABLE(uint32_t, gDoubleBuffer, "fb_double", 0);
++/* boot-arg fb_dirty=1 (default): cached RAM shadow skips unchanged rows when flushing to WC fBase */
++static TUNABLE(uint32_t, gDirty, "fb_dirty", 1);
+ /*
+  * Boot-arg fb_threads=N (1 to 8): so many processors scale a frame onto the panel together (see
+  * drawRows()). Three by default: a frame is in the panel's memory 3 ms after its turn instead of 9
+@@ -204,13 +227,24 @@ static TUNABLE(uint32_t, gYUV, "fb_yuv", 1);
  static TUNABLE(uint32_t, gSmallCores, "fb_small", 0);
  extern "C" unsigned hakios_slow_cores(void);           /* osfmk/arm64/psci_smp.c */
  extern "C" int hakios_bind_slow_core(unsigned n);
@@ -569,7 +578,7 @@ index 0a76016..e087410 100644
  		return;
  	}
  	cpu = hakios_bind_slow_core(index);
-@@ -220,8 +252,8 @@ bindDrawer(unsigned index, const char * who)
+@@ -220,8 +254,8 @@ bindDrawer(unsigned index, const char * who)
  		IOLog("MiniIOMobileFramebuffer: %s anywhere: no slower core up for it\n", who);
  	}
  }
@@ -580,7 +589,7 @@ index 0a76016..e087410 100644
  static inline unsigned
  swapQueue(void)
  {
-@@ -282,11 +314,12 @@ static TUNABLE(uint32_t, gScanout, "fb_scanout", 1);
+@@ -282,11 +316,12 @@ static TUNABLE(uint32_t, gScanout, "fb_scanout", 1);
  extern "C" void loader_screen_shown(uint64_t phys);
  extern "C" void loader_screen_shown_frame(uint64_t phys, uint32_t width, uint32_t height, uint32_t stride);
  extern "C" void hakios_mmio_watch(const char * name, uint32_t phys);
@@ -594,7 +603,16 @@ index 0a76016..e087410 100644
  
  static inline uint64_t
  micros(uint64_t absolute)
-@@ -449,9 +482,18 @@ dimPixel(uint32_t pixel, uint32_t dim)
+@@ -437,6 +472,8 @@ extern "C" uint64_t loader_recording[3];        /* { physical address, bytes, ke
+  * when no new frame comes.
+  */
+ extern "C" bool hakios_backlight_soft(void);
++extern "C" vm_offset_t ml_io_map(vm_offset_t phys_addr, vm_size_t size);
++extern "C" bool hakios_mtk_hw_present(void);
+ extern "C" uint32_t hakios_backlight_dim(void);
+ extern "C" void hakios_backlight_set_redraw(void (*redraw)(void));
+ 
+@@ -449,9 +486,18 @@ dimPixel(uint32_t pixel, uint32_t dim)
  	return rb | ga;
  }
  
@@ -615,7 +633,7 @@ index 0a76016..e087410 100644
  {
  	uint32_t dim = hakios_backlight_dim();
  
-@@ -459,10 +501,39 @@ toPanel(uint8_t * to, const uint8_t * from, size_t bytes)
+@@ -459,10 +505,39 @@ toPanel(uint8_t * to, const uint8_t * from, size_t bytes)
  		memcpy(to, from, bytes);
  		return;
  	}
@@ -627,8 +645,7 @@ index 0a76016..e087410 100644
 +		const uint64_t d = (uint64_t) dim;
 +		size_t n64 = bytes >> 3;
 +		size_t i = 0;
- 
--	for (size_t i = 0, n = bytes / 4; i < n; i++) {
++
 +		for (; i + 4 <= n64; i += 4) {
 +			if (i + 16 < n64) {
 +				__builtin_prefetch(&in64[i + 16], 0, 0);
@@ -653,12 +670,27 @@ index 0a76016..e087410 100644
 +	}
 +	uint32_t * __restrict out = (uint32_t *) to;
 +	const uint32_t * __restrict in = (const uint32_t *) from;
-+
+ 
+-	for (size_t i = 0, n = bytes / 4; i < n; i++) {
 +	for (size_t i = 0, n = bytes >> 2; i < n; i++) {
  		out[i] = dimPixel(in[i], dim);
  	}
  }
-@@ -500,6 +571,7 @@ public:
+@@ -491,6 +566,13 @@ public:
+ 	uint8_t *       fBase;                  /* the boot framebuffer: the panel */
+ 	uint8_t *       fBackBuffer;            /* RAM backbuffer for tear-free double buffering */
+ 	IOBufferMemoryDescriptor * fBackBufferDescriptor;
++	uint8_t *       fShadow;                /* cached RAM shadow of last pixels pushed to fBase (fb_dirty) */
++	IOBufferMemoryDescriptor * fShadowDescriptor;
++	bool            fShadowValid;
++	uint32_t        fShadowDim;
++	uint64_t        fDirtyWrittenSlot[8];
++	uint64_t        fDirtySkippedSlot[8];
++	vm_offset_t     fDvfsrc;                /* strictly RO MT6897 DVFSRC (0x1c00f000), 0 on QEMU */
+ 	/*
+ 	 * A frame of more than one layer is put together here, in RAM, and copied to the panel once (copyBackBuffer()):
+ 	 * a layer over another reads what is under it, and read from the panel's memory -- device memory -- the frame of
+@@ -500,6 +582,7 @@ public:
  	uint8_t *       fComposeBuffer;
  	IOBufferMemoryDescriptor * fComposeDescriptor;
  	bool            fComposing;
@@ -666,7 +698,7 @@ index 0a76016..e087410 100644
  	uint32_t        fPanelWidth, fPanelHeight, fRowBytes;
  	uint32_t        fWidth, fHeight;        /* the display as user space sees it */
  	MiniIOSurface * fDefaultSurface;
-@@ -545,6 +617,7 @@ public:
+@@ -545,6 +628,7 @@ public:
  	 */
  	uint64_t        fBeat;                  /* the beat the last frame was shown on */
  	uint64_t        fReady;                 /* when the last frame was ready to be shown */
@@ -674,7 +706,7 @@ index 0a76016..e087410 100644
  	uint32_t        fStatOnBeat;            /* frames that waited for a refresh, and for how long together */
  	uint64_t        fStatBeatWait;
  	uint32_t        fStatSurfaces[8];       /* the first different surfaces the bottom layer was given */
-@@ -575,6 +648,27 @@ public:
+@@ -575,6 +659,27 @@ public:
  	 * missed at 60 a second) and over 34 (two missed) */
  	uint64_t        fSecStart, fSecMoving;
  	uint32_t        fSecFrames, fSecMovingFrames, fSecLongest, fSecLate, fSecLate2;
@@ -702,7 +734,7 @@ index 0a76016..e087410 100644
  	/* flipping (gFlip): the buffers, the pipe's and the control path's registers, which buffer is on the panel and which
  	 * is flushed and not yet taken; how many flips, how many of them flushed over one not yet taken */
  	uint8_t *       fFlipVirt[FLIP_BUFFERS];
-@@ -622,7 +716,8 @@ public:
+@@ -622,12 +727,14 @@ public:
  	void presenter(void);
  	static void presenterMain(void * self, wait_result_t result);
  	void reportFrameTimes(void);
@@ -712,7 +744,13 @@ index 0a76016..e087410 100644
  	bool drawYUV(MiniIOSurface * s, const int32_t * src, const int32_t * dst);
  	void drawRows(const struct RowJob * job, int32_t y0, int32_t y1, uint32_t * blendRow);
  	void drawShare(const struct RowJob * job, unsigned share, uint32_t * blendRow);
-@@ -906,6 +1001,8 @@ IOMobileFramebuffer::start(IOService * provider)
+ 	static void helperMain(void * self, wait_result_t result);
+ 	void copyBackBuffer(void);
++	void copyRowsToPanel(int32_t y0, int32_t y1, bool forceAll, unsigned slot);
+ 	void redrawForLight(void);
+ 	static void lightChanged(void);
+ 	static void lightCall(thread_call_param_t self, thread_call_param_t unused);
+@@ -906,6 +1013,8 @@ IOMobileFramebuffer::start(IOService * provider)
  		thread_deallocate(thread);
  	}
  	fBase = (uint8_t *) vinfo.v_baseaddr;
@@ -721,7 +759,7 @@ index 0a76016..e087410 100644
  	fPanelWidth = vinfo.v_width;
  	fPanelHeight = vinfo.v_height;
  	fRowBytes = vinfo.v_rowbytes;
-@@ -964,6 +1061,10 @@ IOMobileFramebuffer::start(IOService * provider)
+@@ -964,6 +1073,10 @@ IOMobileFramebuffer::start(IOService * provider)
  	if (gScan) {
  		scanCalibrate();
  	}
@@ -732,7 +770,43 @@ index 0a76016..e087410 100644
  	if (gDoubleBuffer || hakios_backlight_soft()) {
  		vm_size_t backBufferSize = (vm_size_t) fPanelHeight * fRowBytes;
  		IOBufferMemoryDescriptor * memory = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
-@@ -1483,7 +1584,9 @@ IOMobileFramebuffer::flipQuiesce(void)
+@@ -983,6 +1096,35 @@ IOMobileFramebuffer::start(IOService * provider)
+ 		fBackBuffer = NULL;
+ 		fBackBufferDescriptor = NULL;
+ 	}
++	fShadow = NULL;
++	fShadowDescriptor = NULL;
++	fShadowValid = false;
++	fShadowDim = 0u;
++	bzero(fDirtyWrittenSlot, sizeof(fDirtyWrittenSlot));
++	bzero(fDirtySkippedSlot, sizeof(fDirtySkippedSlot));
++	fDvfsrc = 0;
++	if (gDirty != 0u && fFlipCount == 0u && fPanelWidth != 0u && fPanelHeight != 0u &&
++	    (size_t) fPanelWidth * 4 <= fRowBytes) {
++		vm_size_t shadowSize = (vm_size_t) fPanelHeight * fRowBytes;
++		IOBufferMemoryDescriptor * smem = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task,
++		    kIODirectionInOut, shadowSize, 64);
++		if (smem != NULL) {
++			fShadowDescriptor = smem;
++			fShadow = (uint8_t *) smem->getBytesNoCopy();
++			bzero(fShadow, shadowSize);
++			IOLog("MiniIOMobileFramebuffer: fb_dirty shadow allocated (%u KB)\n",
++			    (unsigned) (shadowSize >> 10));
++		} else {
++			IOLog("MiniIOMobileFramebuffer: fb_dirty shadow allocation failed; flushing full frames\n");
++		}
++	}
++	{
++		uint32_t cfArg = 0u;
++		if (hakios_fb_nc_lo != 0 &&
++		    PE_parse_boot_argn("mtk_cpufreq", &cfArg, sizeof(cfArg)) && cfArg != 0u) {
++			fDvfsrc = ml_io_map((vm_offset_t) 0x1c00f000ULL, 0x1000u);
++		}
++	}
+ 	if (fBackBuffer != NULL && hakios_backlight_soft()) {
+ 		fLightCall = thread_call_allocate(&IOMobileFramebuffer::lightCall, this);
+ 		gLightFramebuffer = this;
+@@ -1483,7 +1625,9 @@ IOMobileFramebuffer::flipQuiesce(void)
  		 * (loader_return_after, two hours) was a panic, "Attempt to take mutex with preemption disabled", and a hung phone
  		 */
  		fThreads = 1;
@@ -743,7 +817,7 @@ index 0a76016..e087410 100644
  	} else if (shown != 0 && shown != FLIP_NONE) {
  		for (uint32_t y = 0; y < fPanelHeight; y++) {
  			const volatile uint64_t * from = (const volatile uint64_t *) (fFlipVirt[shown] + (size_t) y * fRowBytes);
-@@ -1516,6 +1619,85 @@ hakios_display_quiesce(void)
+@@ -1516,6 +1660,116 @@ hakios_display_quiesce(void)
  	}
  }
  
@@ -818,27 +892,58 @@ index 0a76016..e087410 100644
 +		}
 +	}
 +
-+	snprintf(line, sizeof(line),
-+	    "mtk-disp: [quiesce] fb_nc=%u swaps=%u fps=%u.%u last5s_fps=%u avg_show=%u.%ums avg_gpu_wait=%u.%ums swaps_stalled=%u panthor_waits=%llu(avg=%u.%ums)\n",
-+	    fb_nc, swaps, fps_int, fps_dec, last5s_fps,
-+	    show_ms, show_dms, wait_ms, wait_dms,
-+	    stalled, (unsigned long long)p_waits, pw_ms, pw_dms);
++	uint64_t dw = 0ULL, ds = 0ULL;
++	uint32_t dirty_skip_pct = 0u;
++	uint32_t dvf_bc = 0u, dvf_req = 0u, dvf_hrt = 0u, dvf_lv = 0u;
++	bool has_dvf = false;
++	if (fb != NULL) {
++		for (unsigned i = 0; i < 8u; i++) {
++			dw += fb->fDirtyWrittenSlot[i];
++			ds += fb->fDirtySkippedSlot[i];
++		}
++		uint64_t dtot = dw + ds;
++		if (dtot > 0ULL) {
++			dirty_skip_pct = (uint32_t) (ds * 100ULL / dtot);
++		}
++		if (fb->fDvfsrc != 0 && hakios_mtk_hw_present()) {
++			dvf_bc  = *(const volatile uint32_t *) (fb->fDvfsrc + 0x000u);
++			dvf_req = *(const volatile uint32_t *) (fb->fDvfsrc + 0x018u);
++			dvf_hrt = *(const volatile uint32_t *) (fb->fDvfsrc + 0x20cu);
++			dvf_lv  = *(const volatile uint32_t *) (fb->fDvfsrc + 0x5f0u);
++			has_dvf = true;
++		}
++	}
++	if (has_dvf) {
++		snprintf(line, sizeof(line),
++		    "mtk-disp: [quiesce] fb_nc=%u swaps=%u fps=%u.%u last5s_fps=%u avg_show=%u.%ums avg_gpu_wait=%u.%ums swaps_stalled=%u panthor_waits=%llu(avg=%u.%ums) dirty_skip=%u%% dvfsrc=0x%x/0x%x/0x%x/0x%x\n",
++		    fb_nc, swaps, fps_int, fps_dec, last5s_fps,
++		    show_ms, show_dms, wait_ms, wait_dms,
++		    stalled, (unsigned long long)p_waits, pw_ms, pw_dms,
++		    dirty_skip_pct, dvf_bc, dvf_req, dvf_hrt, dvf_lv);
++	} else {
++		snprintf(line, sizeof(line),
++		    "mtk-disp: [quiesce] fb_nc=%u swaps=%u fps=%u.%u last5s_fps=%u avg_show=%u.%ums avg_gpu_wait=%u.%ums swaps_stalled=%u panthor_waits=%llu(avg=%u.%ums) dirty_skip=%u%%\n",
++		    fb_nc, swaps, fps_int, fps_dec, last5s_fps,
++		    show_ms, show_dms, wait_ms, wait_dms,
++		    stalled, (unsigned long long)p_waits, pw_ms, pw_dms,
++		    dirty_skip_pct);
++	}
 +	ramoops_console_line(line);
 +}
 +
  void
  IOMobileFramebuffer::record(MiniIOSurface * s)
  {
-@@ -1657,7 +1839,7 @@ struct RowJob {
+@@ -1657,7 +1911,7 @@ struct RowJob {
  	uint32_t        stride;
  	int32_t         sx, sy, sw, sh, px0, py0, px1, py1, cx0, cx1;
  	int32_t         cy0, cy1;               /* the rows of [py0, py1) that are on the panel (as cx0, cx1 its columns) */
 -	bool            filter, unscaled, over;
-+	bool            filter, unscaled, over, invalidate, invalidateOnly;
++	bool            filter, unscaled, over, invalidate, invalidateOnly, forceDirty;
  	uint64_t        target;                 /* the panel's readout it is for (scanWaitRows()) */
  };
  
-@@ -1669,7 +1851,46 @@ IOMobileFramebuffer::drawRows(const RowJob * job, int32_t y0, int32_t y1, uint32
+@@ -1669,7 +1923,46 @@ IOMobileFramebuffer::drawRows(const RowJob * job, int32_t y0, int32_t y1, uint32
  	int32_t sx = job->sx, sy = job->sy, sw = job->sw, sh = job->sh;
  	int32_t px0 = job->px0, py0 = job->py0, py1 = job->py1, cx0 = job->cx0, cx1 = job->cx1;
  	bool filter = job->filter;
@@ -886,27 +991,162 @@ index 0a76016..e087410 100644
  
  	for (int32_t y = y0; y < y1; y++) {
  		const uint32_t * from;
-@@ -1689,7 +1910,9 @@ IOMobileFramebuffer::drawRows(const RowJob * job, int32_t y0, int32_t y1, uint32
+@@ -1689,7 +1982,35 @@ IOMobileFramebuffer::drawRows(const RowJob * job, int32_t y0, int32_t y1, uint32
  				}
  				continue;
  			}
 -			memcpy(to + px0, pixels + (size_t) (sy + y - py0) * stride + (size_t) sx * 4, (size_t) sw * 4);
 +			const uint32_t * src = (const uint32_t *) (pixels + (size_t) (sy + y - py0) * stride) + sx;
-+
-+			memcpy((void *) (to + px0), (const void *) src, (size_t) sw * 4);
++			const size_t rowBytes = (size_t) sw * 4;
++			if (fBackBuffer == NULL && fShadow != NULL && fFlipCount == 0u) {
++				uint32_t * sh = (uint32_t *) (fShadow + (size_t) y * fRowBytes) + px0;
++				bool same = fShadowValid;
++				if (same) {
++					size_t n64 = rowBytes >> 3;
++					const uint64_t * a64 = (const uint64_t *) src;
++					const uint64_t * b64 = (const uint64_t *) sh;
++					for (size_t k = 0; k < n64; k++) {
++						if (a64[k] != b64[k]) {
++							same = false;
++							break;
++						}
++					}
++					if (same && (rowBytes & 4u) && src[sw - 1] != sh[sw - 1]) {
++						same = false;
++					}
++				}
++				if (same) {
++					fDirtySkippedSlot[0]++;
++					continue;
++				}
++				memcpy((void *) sh, (const void *) src, rowBytes);
++				memcpy((void *) (to + px0), (const void *) src, rowBytes);
++				fDirtyWrittenSlot[0]++;
++				continue;
++			}
++			memcpy((void *) (to + px0), (const void *) src, rowBytes);
  			continue;
  		}
  		if (filter) {
-@@ -1924,7 +2147,7 @@ IOMobileFramebuffer::redrawForLight(void)
+@@ -1811,7 +2132,7 @@ IOMobileFramebuffer::helperMain(void * self, wait_result_t result __unused)
+ 			if (y1 > y0 && fb->fBackBuffer != NULL && fb->fBase != NULL) {
+ 				bool timely = scanWaitRows(y0, y1, job->target);
+ 
+-				toPanel(fb->fBase + (size_t) y0 * fb->fRowBytes, fb->fBackBuffer + (size_t) y0 * fb->fRowBytes, (size_t) (y1 - y0) * fb->fRowBytes);
++				fb->copyRowsToPanel(y0, y1, job->forceDirty, (index + 1u) & 7u);
+ 				if (!timely || !scanInTime(y0, job->target)) {
+ 					__atomic_fetch_add(&fb->fScanLate, 1, __ATOMIC_RELAXED);
+ 				}
+@@ -1924,30 +2245,86 @@ IOMobileFramebuffer::redrawForLight(void)
  {
  	IOLockLock(fLock);
  	if (fBackBuffer != NULL && fGraphics) {
 -		toPanel(fBase, fBackBuffer, (size_t) fPanelHeight * fRowBytes);
++		fShadowValid = false;
 +		copyBackBuffer();
  	}
  	IOLockUnlock(fLock);
  }
-@@ -2100,8 +2323,8 @@ IOMobileFramebuffer::drawYUV(MiniIOSurface * s, const int32_t * src, const int32
+ 
++void
++IOMobileFramebuffer::copyRowsToPanel(int32_t y0, int32_t y1, bool forceAll, unsigned slot)
++{
++	if (y1 <= y0 || fBackBuffer == NULL || fBase == NULL) {
++		return;
++	}
++	if (fShadow == NULL || fFlipCount != 0u) {
++		toPanel(fBase + (size_t) y0 * fRowBytes,
++		    fBackBuffer + (size_t) y0 * fRowBytes,
++		    (size_t) (y1 - y0) * fRowBytes);
++		return;
++	}
++	const size_t copyBytes = (size_t) fPanelWidth * 4;
++	const size_t n64 = copyBytes >> 3;
++	const bool oddTail = (copyBytes & 4u) != 0;
++	uint64_t written = 0ULL, skipped = 0ULL;
++
++	for (int32_t y = y0; y < y1; y++) {
++		const uint8_t * src = fBackBuffer + (size_t) y * fRowBytes;
++		uint8_t * sh = fShadow + (size_t) y * fRowBytes;
++		bool same = !forceAll;
++		if (same) {
++			const uint64_t * a64 = (const uint64_t *) src;
++			const uint64_t * b64 = (const uint64_t *) sh;
++			for (size_t k = 0; k < n64; k++) {
++				if (a64[k] != b64[k]) {
++					same = false;
++					break;
++				}
++			}
++			if (same && oddTail &&
++			    ((const uint32_t *) src)[fPanelWidth - 1u] != ((const uint32_t *) sh)[fPanelWidth - 1u]) {
++				same = false;
++			}
++		}
++		if (same) {
++			skipped++;
++			continue;
++		}
++		memcpy(sh, src, copyBytes);
++		toPanel(fBase + (size_t) y * fRowBytes, src, copyBytes);
++		written++;
++	}
++	fDirtyWrittenSlot[slot & 7u] += written;
++	fDirtySkippedSlot[slot & 7u] += skipped;
++}
++
+ void
+ IOMobileFramebuffer::copyBackBuffer(void)
+ {
+ 	if (fBackBuffer == NULL || !fGraphics) {
+ 		return;
+ 	}
++	const uint32_t curDim = hakios_backlight_dim();
++	const bool forceAll = !fShadowValid || (curDim != fShadowDim);
++
+ 	if (fThreads <= 1 || fHelpersStarted + 1 < fThreads) {
+ 		bool timely = scanWaitRows(0, (int32_t) fPanelHeight, fScanTarget);
+ 
+-		toPanel(fBase, fBackBuffer, (size_t) fPanelHeight * fRowBytes);
++		copyRowsToPanel(0, (int32_t) fPanelHeight, forceAll, 0u);
+ 		if (!timely || !scanInTime(0, fScanTarget)) {
+ 			__atomic_fetch_add(&fScanLate, 1, __ATOMIC_RELAXED);
+ 		}
++		if (fShadow != NULL) {
++			fShadowValid = true;
++			fShadowDim = curDim;
++		}
+ 		return;
+ 	}
+ 	RowJob copyJob;
+ 	bzero(&copyJob, sizeof(copyJob));
+ 	copyJob.pixels = NULL;
+ 	copyJob.target = fScanTarget;
++	copyJob.forceDirty = forceAll;
+ 
+ 	IOLockLock(fHelperLock);
+ 	fHelperJob = &copyJob;
+@@ -1961,7 +2338,7 @@ IOMobileFramebuffer::copyBackBuffer(void)
+ 	int32_t y1 = (int32_t) ((int64_t) fPanelHeight / fThreads);
+ 	bool timely = scanWaitRows(y0, y1, fScanTarget);
+ 
+-	toPanel(fBase, fBackBuffer, (size_t) (y1 - y0) * fRowBytes);
++	copyRowsToPanel(y0, y1, forceAll, 0u);
+ 	if (!timely || !scanInTime(y0, fScanTarget)) {
+ 		__atomic_fetch_add(&fScanLate, 1, __ATOMIC_RELAXED);
+ 	}
+@@ -1971,6 +2348,10 @@ IOMobileFramebuffer::copyBackBuffer(void)
+ 		IOLockSleep(fHelperLock, &fHelpersBusy, THREAD_UNINT);
+ 	}
+ 	IOLockUnlock(fHelperLock);
++	if (fShadow != NULL) {
++		fShadowValid = true;
++		fShadowDim = curDim;
++	}
+ }
+ 
+ 
+@@ -2100,8 +2481,8 @@ IOMobileFramebuffer::drawYUV(MiniIOSurface * s, const int32_t * src, const int32
   * panel may be of another size, and the layer itself may be scaled: both are done in one
   * step, bilinear (or nearest neighbour: fb_filter=0).
   */
@@ -917,7 +1157,7 @@ index 0a76016..e087410 100644
  {
  	int32_t sx = src[0], sy = src[1], sw = src[2], sh = src[3];
  	int32_t dx = dst[0], dy = dst[1], dw = dst[2], dh = dst[3];
-@@ -2120,16 +2343,16 @@ IOMobileFramebuffer::drawLayer(MiniIOSurface * s, const int32_t * src, const int
+@@ -2120,16 +2501,16 @@ IOMobileFramebuffer::drawLayer(MiniIOSurface * s, const int32_t * src, const int
  		dh = (int32_t) fHeight;
  	}
  	if (sx < 0 || sy < 0 || (uint32_t) (sx + sw) > s->info.width || (uint32_t) (sy + sh) > s->info.height) {
@@ -937,7 +1177,7 @@ index 0a76016..e087410 100644
  	}
  	/*
  	 * (a layer wholly left or right of the panel has no columns, cx1 <= cx0: drawRows() would blend its rows from
-@@ -2141,7 +2364,7 @@ IOMobileFramebuffer::drawLayer(MiniIOSurface * s, const int32_t * src, const int
+@@ -2141,7 +2522,7 @@ IOMobileFramebuffer::drawLayer(MiniIOSurface * s, const int32_t * src, const int
  	cy0 = py0 < 0 ? 0 : py0;
  	cy1 = py1 > (int32_t) fPanelHeight ? (int32_t) fPanelHeight : py1;
  	if (cx1 <= cx0 || cy1 <= cy0) {
@@ -946,7 +1186,7 @@ index 0a76016..e087410 100644
  	}
  	/* (blending, a row of the picture mixed from two: room for it, for every one who draws rows) */
  	if (filter && fBlendRowSize < (uint32_t) sw) {
-@@ -2167,15 +2390,18 @@ IOMobileFramebuffer::drawLayer(MiniIOSurface * s, const int32_t * src, const int
+@@ -2167,15 +2548,18 @@ IOMobileFramebuffer::drawLayer(MiniIOSurface * s, const int32_t * src, const int
  		}
  	}
  	filter = filter && fBlendRow != NULL;
@@ -974,7 +1214,7 @@ index 0a76016..e087410 100644
  		}
  	}
  	job.pixels = s->pixels();
-@@ -2193,12 +2419,44 @@ IOMobileFramebuffer::drawLayer(MiniIOSurface * s, const int32_t * src, const int
+@@ -2193,12 +2577,49 @@ IOMobileFramebuffer::drawLayer(MiniIOSurface * s, const int32_t * src, const int
  	job.cy0 = cy0;
  	job.cy1 = cy1;
  	job.filter = filter;
@@ -1017,11 +1257,16 @@ index 0a76016..e087410 100644
 +			job.invalidate = false;
 +		}
 +		drawRows(&job, cy0, cy1, fBlendRow);
++		if (fShadow != NULL && job.unscaled && !job.over &&
++		    px0 == 0 && sw == (int32_t) fPanelWidth &&
++		    cy0 == 0 && cy1 == (int32_t) fPanelHeight) {
++			fShadowValid = true;
++		}
 +		return fullInvalidated;
  	}
  	/* shared out: the helpers take their rows, this thread the first share, then waits for them */
  	IOLockLock(fHelperLock);
-@@ -2213,6 +2471,7 @@ IOMobileFramebuffer::drawLayer(MiniIOSurface * s, const int32_t * src, const int
+@@ -2213,6 +2634,7 @@ IOMobileFramebuffer::drawLayer(MiniIOSurface * s, const int32_t * src, const int
  		IOLockSleep(fHelperLock, &fHelpersBusy, THREAD_UNINT);
  	}
  	IOLockUnlock(fHelperLock);
@@ -1029,7 +1274,7 @@ index 0a76016..e087410 100644
  }
  
  /*
-@@ -2272,7 +2531,10 @@ IOMobileFramebuffer::present(const uint8_t * swap)
+@@ -2272,7 +2694,10 @@ IOMobileFramebuffer::present(const uint8_t * swap)
  	fStatSwapsLate += fSwapTime != 0 && now - fSwapTime > period && now - fSwapTime < pause;
  	fReportLate += fSwapTime != 0 && now - fSwapTime > period && now - fSwapTime < pause;
  	fSwapTime = now;
@@ -1041,7 +1286,7 @@ index 0a76016..e087410 100644
  	while (fSwapsWaiting >= swapQueue()) {
  		if (IOLockSleepDeadline(fSwapLock, &fSwapsWaiting, deadline, THREAD_UNINT) == THREAD_TIMED_OUT &&
  		    fSwapsWaiting >= swapQueue()) {
-@@ -2357,7 +2619,13 @@ IOMobileFramebuffer::presenter(void)
+@@ -2357,7 +2782,13 @@ IOMobileFramebuffer::presenter(void)
  				MiniIOSurfaceDrop(surfaces[layer]);
  			}
  		}
@@ -1056,7 +1301,7 @@ index 0a76016..e087410 100644
  	}
  }
  
-@@ -2365,11 +2633,13 @@ IOMobileFramebuffer::presenter(void)
+@@ -2365,11 +2796,13 @@ IOMobileFramebuffer::presenter(void)
  void
  IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
  {
@@ -1071,7 +1316,7 @@ index 0a76016..e087410 100644
  	bool report;
  
  	/*
-@@ -2389,23 +2659,34 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+@@ -2389,23 +2822,34 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
  		}
  		for (slot = 0; slot < SHOWN_SLOTS && fShown[slot].sid != s->sid; slot++) {
  		}
@@ -1114,7 +1359,7 @@ index 0a76016..e087410 100644
  	}
  	if (fFlipCount != 0 && fGraphics) {
  		pollFlipSettle();
-@@ -2420,7 +2701,11 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+@@ -2420,7 +2864,11 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
  				printf("MiniIOMobileFramebuffer: swap %u: the GPU is not done with surface %u after %u ms; dropped, the "
  				    "frame on the panel stays\n", swapWord(swap, SWAP_ID), swapWord(swap, SWAP_SURFACE(layer)), SWAP_GPU_MS);
  			}
@@ -1127,7 +1372,7 @@ index 0a76016..e087410 100644
  			/* nothing of it is read: only its queue slot is given back (the presenter drops its surfaces) */
  			IOLockLock(fSwapLock);
  			fSwapFirst = (fSwapFirst + 1) % SWAP_QUEUE;
-@@ -2432,7 +2717,83 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+@@ -2432,7 +2880,83 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
  			return;
  		}
  	}
@@ -1212,7 +1457,7 @@ index 0a76016..e087410 100644
  	began = ready = mach_absolute_time();
  	if (gOnTheBeat) {
  		uint64_t period, aim, next;
-@@ -2458,6 +2819,23 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+@@ -2458,6 +2982,23 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
  			began = mach_absolute_time();
  		}
  	}
@@ -1236,7 +1481,7 @@ index 0a76016..e087410 100644
  	shown = began;
  	/*
  	 * The panel's readout this frame is for: the first that begins a lead after now. The lead grows
-@@ -2518,6 +2896,8 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+@@ -2518,6 +3059,8 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
  			fFrameLongest = nanos > fFrameLongest ? (uint32_t) nanos : fFrameLongest;
  			fSecMoving += began - fLastFrame;
  			fSecMovingFrames++;
@@ -1245,7 +1490,7 @@ index 0a76016..e087410 100644
  			fSecLongest = nanos > fSecLongest ? (uint32_t) nanos : fSecLongest;
  			fSecLate += nanos > 20;
  			fSecLate2 += nanos > 34;
-@@ -2554,20 +2934,42 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+@@ -2554,20 +3097,42 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
  	if (fBackBuffer == NULL) {
  		unsigned drawn = 0;
  		bool whole = false;
@@ -1291,7 +1536,7 @@ index 0a76016..e087410 100644
  			IOBufferMemoryDescriptor * memory = IOBufferMemoryDescriptor::inTaskWithOptions(kernel_task, kIODirectionInOut,
  			    (vm_size_t) fPanelHeight * fRowBytes, 64);
  
-@@ -2575,11 +2977,11 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+@@ -2575,11 +3140,11 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
  				fComposeDescriptor = memory;
  				fComposeBuffer = (uint8_t *) memory->getBytesNoCopy();
  				bzero(fComposeBuffer, (size_t) fPanelHeight * fRowBytes);
@@ -1305,7 +1550,7 @@ index 0a76016..e087410 100644
  			fComposing = true;
  			fBackBuffer = fComposeBuffer;
  			if (!whole) {
-@@ -2599,6 +3001,13 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+@@ -2599,6 +3164,13 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
  		memcpy(src, swap + SWAP_SOURCE(layer), sizeof(src));
  		memcpy(dst, swap + SWAP_DEST(layer), sizeof(dst));
  		OSIncrementAtomic((volatile SInt32 *) &s->shownReading);
@@ -1319,7 +1564,15 @@ index 0a76016..e087410 100644
  		if (drawYUV(s, src, dst)) {
  			fOver = true;
  		}
-@@ -2658,6 +3067,13 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+@@ -2625,6 +3197,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+ 				 * hypervisor, and bzero's DC ZVA and unaligned stores fault there ("Unaligned kernel data
+ 				 * abort" in IOMobileFramebuffer::show, the first time SpringBoard dropped the bottom layer).
+ 				 */
++				fShadowValid = false;
+ 				for (uint32_t y = 0; y < fPanelHeight; y++) {
+ 					if (fBackBuffer != NULL) {
+ 						bzero(fBackBuffer + (size_t) y * fRowBytes, (size_t) fPanelWidth * 4);
+@@ -2658,6 +3231,13 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
  
  			if (profiled < 3 && s->info.height != 0 &&
  			    s->holds((uint64_t) (s->info.height - 1) * s->info.bytesPerRow, (uint64_t) s->info.width * 4)) {
@@ -1333,7 +1586,7 @@ index 0a76016..e087410 100644
  				char line[512];
  				size_t n = 0;
  				const uint8_t * px = s->pixels();
-@@ -2686,8 +3102,11 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+@@ -2686,8 +3266,11 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
  				PE_initialize_console(NULL, kPEReleaseScreen);
  			}
  			OSIncrementAtomic((volatile SInt32 *) &s->shownReading);
@@ -1346,7 +1599,7 @@ index 0a76016..e087410 100644
  			/*
  			 * Every layer above goes over this one by its alpha (premultiplied), as the display's planes do: the window
  			 * server leaves a hole in its frame where the layer below shows through. Copied as it was, the frame put
-@@ -2696,6 +3115,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+@@ -2696,6 +3279,7 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
  			fOver = true;
  			if (layer == 0) {
  				recorded = s;   /* (recorded once the frame is in the panel's memory: see below) */
@@ -1354,7 +1607,7 @@ index 0a76016..e087410 100644
  			}
  		}
  	}
-@@ -2738,9 +3158,20 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+@@ -2738,9 +3322,20 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
  	IOLockUnlock(fSwapLock);
  	drawn = mach_absolute_time();
  	if (recorded != NULL) {
@@ -1375,7 +1628,7 @@ index 0a76016..e087410 100644
  	if (gTouchLat) {
  		hakios_tl("tl: v %u ready %llu shown %llu done %llu composed %llu target %llu late %u lead %llu\n",
  		    swapWord(swap, SWAP_ID), micros(ready), micros(shown), micros(drawn), micros(composed),
-@@ -2753,82 +3184,65 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+@@ -2753,82 +3348,65 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
  		fLayersShown = layers;
  	}
  
@@ -1503,7 +1756,7 @@ index 0a76016..e087410 100644
  			fDiffPixels = 0;
  			fDiffLeft = fDiffTop = ~0u;
  			fDiffRight = fDiffBottom = 0;
-@@ -2838,6 +3252,100 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
+@@ -2838,6 +3416,100 @@ IOMobileFramebuffer::show(const uint8_t * swap, MiniIOSurface ** surfaces)
  		fStatSince = 0;
  	}
  	IOLockUnlock(fLock);
@@ -1604,7 +1857,7 @@ index 0a76016..e087410 100644
  }
  
  /* * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * * */
-@@ -2855,6 +3363,7 @@ class IOMobileFramebufferUserClient : public IOUserClient
+@@ -2855,6 +3527,7 @@ class IOMobileFramebufferUserClient : public IOUserClient
  	thread_call_t           fVSyncCall;
  	uint64_t                fVSyncCount;
  	uint64_t                fVSyncTime;             /* when the refresh being waited for is due */
@@ -1612,7 +1865,7 @@ index 0a76016..e087410 100644
  	bool                    fVSyncRunning;
  	bool                    fClosed;
  
-@@ -3001,16 +3510,22 @@ IOMobileFramebufferUserClient::armVSync(void)
+@@ -3001,16 +3674,22 @@ IOMobileFramebufferUserClient::armVSync(void)
  				next += period;
  			}
  			fVSyncTime = next;
@@ -1638,7 +1891,7 @@ index 0a76016..e087410 100644
  }
  
  /*
-@@ -3170,12 +3685,9 @@ IOMobileFramebufferUserClient::method(uint32_t selector, IOExternalMethodArgumen
+@@ -3170,12 +3849,9 @@ IOMobileFramebufferUserClient::method(uint32_t selector, IOExternalMethodArgumen
  			 * Darwin 26's request (0x588 bytes) is Darwin 16.5's with 0x48 bytes more ahead of the swap's own
  			 * fields: the ID, the layers' surfaces, source rectangles, flags, destination rectangles and the
  			 * masks of the layers set and cleared all sit 0x48 further on (kern_SwapBegin/SwapSetLayer in
@@ -1653,7 +1906,7 @@ index 0a76016..e087410 100644
  			return kIOReturnSuccess;
  		}
  		fOwner->present((const uint8_t *) args->structureInput);
-@@ -3328,6 +3840,7 @@ publishDisplayNode(void)
+@@ -3328,6 +4004,7 @@ publishDisplayNode(void)
   * resolve via /hakios/lib/HakiosMetal.bundle -> ArcturusEngine.bundle and instantiate ArcturusDevice. */
  #define kAcceleratorPluginName         "HakiosMetal"
  #define kAcceleratorPluginClassName    "ArcturusDevice"
@@ -1661,7 +1914,7 @@ index 0a76016..e087410 100644
  
  static bool gAcceleratorTakesProperties;        /* boot-arg metal=1 */
  
-@@ -3341,6 +3854,78 @@ public:
+@@ -3341,6 +4018,78 @@ public:
  
  OSDefineMetaClassAndStructors(IOAcceleratorES, IOService);
  
@@ -1740,7 +1993,7 @@ index 0a76016..e087410 100644
  /*
   * Switch Metal's own device discovery on, from user space: IORegistryEntrySetCFProperties() with
   * MetalPluginName and MetalPluginClassName. Metal reads the first (getMetalPluginClassForService,
-@@ -3418,12 +4003,16 @@ IOAcceleratorES::setProperties(OSObject * properties)
+@@ -3418,12 +4167,16 @@ IOAcceleratorES::setProperties(OSObject * properties)
  			keys->release();
  			return kIOReturnBadArgument;
  		}
@@ -1763,7 +2016,7 @@ index 0a76016..e087410 100644
  		}
  	}
  	keys->reset();
-@@ -3451,17 +4040,49 @@ static void
+@@ -3451,17 +4204,49 @@ static void
  publishAccelerator(IOService * provider)
  {
  	IOAcceleratorES * accelerator = OSTypeAlloc(IOAcceleratorES);

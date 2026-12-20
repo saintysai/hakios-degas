@@ -33,6 +33,7 @@
 #include "kernel.h"
 #include "log.h"
 #include "mmio.h"
+#include "mtk_cpufreq.h"
 #include "mtk_pmif.h"
 #include "time.h"
 
@@ -106,6 +107,13 @@ static const char *const k_fwpack_files[] = {
 	"soc7_0_ram_mcu_1_1_hdr.bin",
 	"soc7_0_ram_mcu_1a_1_hdr.bin",
 	"soc7_0_ram_mcu_1b_1_hdr.bin",
+	"soc7_0_ram_wmmcu_1_1_hdr.bin",
+	"soc7_0_ram_wmmcu_1b_t_1_hdr.bin",
+};
+
+static const char *const k_wf_rom_candidates[] = {
+	"soc7_0_ram_wmmcu_1b_t_1_hdr.bin",
+	"soc7_0_ram_wmmcu_1_1_hdr.bin",
 };
 
 static struct mtk_conninfra_result g_wifi_res;
@@ -131,14 +139,42 @@ static struct mtk_conn_page g_mmio_pages[] = {
 	{ MTK_CONN_HOST_CSR_PA,    0 },
 };
 
+static struct mtk_conn_page g_wf_mmio_pages[] = {
+	{ MTK_CONN_RGU_ON_PA,        0 },
+	{ MTK_CONN_CFG_ON_PA,        0 },
+	{ MTK_CONN_CLKGEN_TOP_PA,    0 },
+	{ MTK_WF_WFDMA0_PA,          0 },
+	{ MTK_WF_MCU_BUS_CR_PA,      0 },
+	{ MTK_WF_TOP_CFG_PA,         0 },
+	{ MTK_WF_TOP_CFG_ON_PA,      0 },
+	{ MTK_WF_TOP_SLPPROT_ON_PA,  0 },
+	{ MTK_WF_MCU_CONFG_LS_PA,    0 },
+	{ MTK_WF_AP2WF_REMAP1_PA,    0 },
+};
+
+static vm_offset_t g_wf_emi_va;
+
 static bool
-conn_map_pages(void)
+conn_map_pages(uint32_t mode)
 {
 	for (size_t i = 0; i < sizeof(g_mmio_pages) / sizeof(g_mmio_pages[0]); i++) {
 		if (g_mmio_pages[i].va == 0) {
 			g_mmio_pages[i].va = ml_io_map((vm_offset_t)g_mmio_pages[i].pa, 0x1000u);
 			if (g_mmio_pages[i].va == 0) {
 				return false;
+			}
+		}
+	}
+	if (mode >= 2u && g_wf_emi_va == 0) {
+		g_wf_emi_va = ml_io_map((vm_offset_t)MTK_WF_ROM_EMI_PA, (vm_size_t)MTK_WF_ROM_EMI_SIZE);
+	}
+	if (mode >= 3u) {
+		for (size_t i = 0; i < sizeof(g_wf_mmio_pages) / sizeof(g_wf_mmio_pages[0]); i++) {
+			if (g_wf_mmio_pages[i].va == 0) {
+				g_wf_mmio_pages[i].va = ml_io_map((vm_offset_t)g_wf_mmio_pages[i].pa, 0x1000u);
+				if (g_wf_mmio_pages[i].va == 0) {
+					return false;
+				}
 			}
 		}
 	}
@@ -153,6 +189,11 @@ conn_pa_to_va(uint64_t pa)
 	for (size_t i = 0; i < sizeof(g_mmio_pages) / sizeof(g_mmio_pages[0]); i++) {
 		if (g_mmio_pages[i].pa == base && g_mmio_pages[i].va != 0) {
 			return g_mmio_pages[i].va + (vm_offset_t)off;
+		}
+	}
+	for (size_t i = 0; i < sizeof(g_wf_mmio_pages) / sizeof(g_wf_mmio_pages[0]); i++) {
+		if (g_wf_mmio_pages[i].pa == base && g_wf_mmio_pages[i].va != 0) {
+			return g_wf_mmio_pages[i].va + (vm_offset_t)off;
 		}
 	}
 	return 0;
@@ -217,7 +258,29 @@ conn_mmio_read_allowed(uint64_t pa)
 	       pa == MTK_CONN_INFRA_VER_PA ||
 	       pa == MTK_CONN_HOST_OWN_PA ||
 	       pa == k_pin_pa[0] || pa == k_pin_pa[1] ||
-	       pa == k_pin_pa[2] || pa == k_pin_pa[3];
+	       pa == k_pin_pa[2] || pa == k_pin_pa[3] ||
+	       /* Phase 2 WFSYS registers (only accessed when mode >= 3) */
+	       pa == MTK_CONN_RGU_WFSYS_ON_PA ||
+	       pa == MTK_CONN_RGU_WF_CPU_RST_PA ||
+	       pa == MTK_CONN_RGU_WF_SW_RST_PA ||
+	       pa == MTK_CONN_CFG_ON_PWRCTL1_PA ||
+	       pa == MTK_CONN_CFG_ON_C2W_SLP_PA ||
+	       pa == MTK_CONN_CFG_ON_C2W_RDY_PA ||
+	       pa == MTK_CONN_HOST_LPCTL_PA ||
+	       pa == MTK_CONN_HOST_WF_FORCE_ON_PA ||
+	       pa == MTK_CONN_HOST_WFSYS_PWR_PA ||
+	       pa == MTK_CONN_HOST_MON_EN_PA ||
+	       pa == MTK_CONN_HOST_MON_SEL_PA ||
+	       pa == MTK_CONN_HOST_MON_OUT_PA ||
+	       pa == MTK_WF_WFDMA0_INT_STA_PA ||
+	       pa == MTK_WF_WFDMA0_INT_ENA_PA ||
+	       pa == MTK_WF_WFDMA0_GLO_CFG_PA ||
+	       pa == MTK_WF_TOP_CFG_IP_VER_PA ||
+	       pa == MTK_WF_TOP_CFG_ON_ROM_IDX_PA ||
+	       pa == MTK_WF_TOP_SLPPROT_RDY_PA ||
+	       pa == MTK_WF_MCU_CONFG_LS_CTL_PA ||
+	       pa == MTK_WF_AP2WF_REMAP1_0_PA ||
+	       pa == MTK_WF_AP2WF_REMAP1_C_PA;
 }
 
 static bool
@@ -236,6 +299,26 @@ conn_mmio_write_allowed(uint64_t pa, uint32_t val)
 	}
 	if (pa == k_pin_pa[0] || pa == k_pin_pa[1] ||
 	    pa == k_pin_pa[2] || pa == k_pin_pa[3]) {
+		return true;
+	}
+	/* Phase 2 WFSYS write allowlist (only reachable from mode >= 3 / unwind) */
+	if (pa == MTK_CONN_RGU_WFSYS_ON_PA) {
+		return (val & 0xffff0000u) == MTK_WF_RGU_KEY;
+	}
+	if (pa == MTK_CONN_RGU_WF_CPU_RST_PA ||
+	    pa == MTK_CONN_RGU_WF_SW_RST_PA ||
+	    pa == MTK_CONN_CFG_ON_C2W_SLP_PA ||
+	    pa == MTK_CONN_CLKGEN_COEX0_PA ||
+	    pa == MTK_CONN_CLKGEN_COEX1_PA ||
+	    pa == MTK_CONN_HOST_LPCTL_PA ||
+	    pa == MTK_CONN_HOST_IRQ_STAT_PA ||
+	    pa == MTK_CONN_HOST_WF_FORCE_ON_PA ||
+	    pa == MTK_CONN_HOST_MON_EN_PA ||
+	    pa == MTK_CONN_HOST_MON_SEL_PA ||
+	    pa == MTK_WF_MCU_BUS_REMAP_PA ||
+	    pa == MTK_WF_MCU_CONFG_LS_CTL_PA ||
+	    pa == MTK_WF_AP2WF_REMAP1_0_PA ||
+	    pa == MTK_WF_AP2WF_REMAP1_C_PA) {
 		return true;
 	}
 	return false;
@@ -758,10 +841,417 @@ conn_probe_fwpack_and_mac(struct mtk_conninfra_result *r)
 	}
 }
 
+static bool
+conn_emi_rd32(uint32_t rel_off, uint32_t *val)
+{
+	if (val == NULL || (rel_off & 3u) != 0u || rel_off >= MTK_WF_ROM_EMI_SIZE) {
+		return false;
+	}
+#ifdef MTK_CONNINFRA_HOST_TEST
+	if (g_host_ops == NULL || g_host_ops->emi_rd32 == NULL) {
+		return false;
+	}
+	return g_host_ops->emi_rd32(g_host_ops->ctx, rel_off, val) == 0;
+#elif defined(KERNEL)
+	if (g_wf_emi_va == 0) {
+		return false;
+	}
+	conn_dsb();
+	*val = rd(g_wf_emi_va + (vm_offset_t)rel_off);
+	conn_dsb();
+	return true;
+#else
+	return false;
+#endif
+}
+
+static bool
+conn_emi_wr32(uint32_t rel_off, uint32_t val)
+{
+	if ((rel_off & 3u) != 0u || rel_off >= MTK_WF_ROM_EMI_SIZE) {
+		return false;
+	}
+#ifdef MTK_CONNINFRA_HOST_TEST
+	if (g_host_ops == NULL || g_host_ops->emi_wr32 == NULL) {
+		return false;
+	}
+	return g_host_ops->emi_wr32(g_host_ops->ctx, rel_off, val) == 0;
+#elif defined(KERNEL)
+	if (g_wf_emi_va == 0) {
+		return false;
+	}
+	conn_dsb();
+	wr(g_wf_emi_va + (vm_offset_t)rel_off, val);
+	conn_dsb();
+	return true;
+#else
+	(void)val;
+	return false;
+#endif
+}
+
+/* Scoped MT6368 SID5 VCN33_2 allowlisted update with readback verification */
+static int
+conn_pmif_vcn33_update(uint16_t reg, uint8_t mask, uint8_t val)
+{
+	uint8_t allowed = 0u;
+	uint8_t before = 0u;
+	uint8_t target;
+	int err;
+
+	if (reg == MTK_PMIC_REG_VCN33_2_VOSEL) {
+		allowed = 0x0fu;
+	} else if (reg == MTK_PMIC_REG_VCN33_2_CON0) {
+		allowed = 0x03u;
+	}
+	if (allowed == 0u || mask == 0u || (mask & ~allowed) != 0u || (val & ~mask) != 0u) {
+		return -1;
+	}
+	err = conn_pmif_rd8(MTK_CONN_PMIC_SID_MT6368, reg, &before);
+	if (err != 0) {
+		return err;
+	}
+	target = (uint8_t)((before & (uint8_t)~mask) | val);
+	if (target == before) {
+		return 0;
+	}
+#ifdef MTK_CONNINFRA_HOST_TEST
+	if (g_host_ops == NULL || g_host_ops->pmif_wr8_verified == NULL) {
+		return -1;
+	}
+	return g_host_ops->pmif_wr8_verified(g_host_ops->ctx, MTK_CONN_PMIC_SID_MT6368, reg, target);
+#elif defined(KERNEL)
+	return mtk_pmif_write_byte_verified(MTK_CONN_PMIC_SID_MT6368, reg, target);
+#else
+	return -1;
+#endif
+}
+
+static bool
+conn_rmw32(struct mtk_conninfra_result *r, uint64_t pa, uint32_t mask, uint32_t val)
+{
+	uint32_t cur = 0u;
+	if (!conn_rd32(pa, &cur)) {
+		return false;
+	}
+	return conn_wr32(r, pa, (cur & ~mask) | (val & mask));
+}
+
+static bool
+conn_wf_poll32(uint64_t pa, uint32_t mask, uint32_t expect, uint32_t tries, uint32_t step_us, uint32_t *last)
+{
+	uint32_t v = 0u;
+	for (uint32_t i = 0; i < tries; i++) {
+		if (!conn_rd32(pa, &v)) {
+			if (last != NULL) {
+				*last = v;
+			}
+			return false;
+		}
+		if ((v & mask) == expect) {
+			if (last != NULL) {
+				*last = v;
+			}
+			return true;
+		}
+		conn_delay_us(step_us);
+	}
+	if (last != NULL) {
+		*last = v;
+	}
+	return false;
+}
+
+static void
+conn_wf_ro_audit(struct mtk_conninfra_result *r)
+{
+	uint8_t v = 0u;
+	if (conn_pmif_rd8(MTK_CONN_PMIC_SID_MT6368, MTK_PMIC_REG_VCN33_2_VOSEL, &v) == 0) {
+		r->wf_vcn33_before[0] = v;
+	}
+	if (conn_pmif_rd8(MTK_CONN_PMIC_SID_MT6368, MTK_PMIC_REG_VCN33_2_VOCAL, &v) == 0) {
+		r->wf_vcn33_before[1] = v;
+	}
+	if (conn_pmif_rd8(MTK_CONN_PMIC_SID_MT6368, MTK_PMIC_REG_VCN33_2_CON0, &v) == 0) {
+		r->wf_vcn33_before[2] = v;
+	}
+	if (conn_pmif_rd8(MTK_CONN_PMIC_SID_MT6368, MTK_PMIC_REG_VCN33_2_MON, &v) == 0) {
+		r->wf_vcn33_before[3] = v;
+	}
+	(void)conn_emi_rd32(0u, &r->wf_emi_w0);
+	(void)conn_emi_rd32(MTK_WF_DATE_REL_OFS, &r->wf_emi_date0);
+	r->wf_emi_preloaded = (r->wf_emi_w0 != 0u && r->wf_emi_w0 != 0xffffffffu);
+	wifi_log("mtk-wifi: [Phase 2 RO] MT6368 VCN33_2 vsel=0x%02x vcal=0x%02x con0=0x%02x mon=0x%02x emi@0x%llx w0=0x%08x date0=0x%08x preloaded=%u\n",
+	    r->wf_vcn33_before[0], r->wf_vcn33_before[1], r->wf_vcn33_before[2], r->wf_vcn33_before[3],
+	    (unsigned long long)MTK_WF_ROM_EMI_PA, r->wf_emi_w0, r->wf_emi_date0, (unsigned)r->wf_emi_preloaded);
+}
+
+static bool
+conn_wf_stage_rom_emi(struct mtk_conninfra_result *r)
+{
+	if (r->wf_emi_preloaded) {
+		wifi_log("mtk-wifi: [Gate 7] ROM EMI already preloaded by LK (w0=0x%08x date0=0x%08x)\n",
+		    r->wf_emi_w0, r->wf_emi_date0);
+		return true;
+	}
+	const uint8_t *blob = NULL;
+	uint64_t bsz = 0ULL;
+	const char *chosen = NULL;
+	for (unsigned i = 0; i < (unsigned)(sizeof(k_wf_rom_candidates) / sizeof(k_wf_rom_candidates[0])); i++) {
+#ifdef MTK_CONNINFRA_HOST_TEST
+		if (g_host_ops != NULL && g_host_ops->fwpack_read != NULL) {
+			blob = g_host_ops->fwpack_read(g_host_ops->ctx, k_wf_rom_candidates[i], &bsz);
+		}
+#elif defined(KERNEL)
+		blob = hakios_image_file("fw", k_wf_rom_candidates[i], &bsz, NULL);
+#endif
+		if (blob != NULL && bsz >= 16ULL && bsz <= (uint64_t)MTK_WF_COREDUMP_REL_OFS) {
+			chosen = k_wf_rom_candidates[i];
+			break;
+		}
+	}
+	if (blob == NULL || chosen == NULL) {
+		r->code = MTK_WIFI_ERR_WF_NO_ROM;
+		wifi_log("mtk-wifi: [Gate 7] ROM EMI empty & no soc7_0_ram_wmmcu_* in fwpack; safe abort before WF CPU release\n");
+		return false;
+	}
+	for (uint32_t off = 0; off < MTK_WF_COREDUMP_SIZE; off += 4u) {
+		if (!conn_emi_wr32(MTK_WF_COREDUMP_REL_OFS + off, 0u)) {
+			r->code = MTK_WIFI_ERR_IO;
+			return false;
+		}
+	}
+	uint32_t nwords = (uint32_t)(bsz >> 2);
+	for (uint32_t i = 0; i < nwords; i++) {
+		uint32_t w = (uint32_t)blob[i * 4u] |
+		    ((uint32_t)blob[i * 4u + 1u] << 8) |
+		    ((uint32_t)blob[i * 4u + 2u] << 16) |
+		    ((uint32_t)blob[i * 4u + 3u] << 24);
+		if (!conn_emi_wr32(i * 4u, w)) {
+			r->code = MTK_WIFI_ERR_IO;
+			return false;
+		}
+	}
+	uint32_t w0 = 0u;
+	if (!conn_emi_rd32(0u, &w0) || w0 == 0u || w0 == 0xffffffffu) {
+		r->code = MTK_WIFI_ERR_WF_NO_ROM;
+		return false;
+	}
+	r->wf_emi_w0 = w0;
+	wifi_log("mtk-wifi: [Gate 7] staged %s (%llu B) to EMI 0x%llx w0=0x%08x\n",
+	    chosen, (unsigned long long)bsz, (unsigned long long)MTK_WF_ROM_EMI_PA, w0);
+	return true;
+}
+
+static bool
+conn_wf_vcn33_restore(struct mtk_conninfra_result *r)
+{
+	if (!r->wf_vcn33_owned) {
+		return r->wf_vcn33_restored;
+	}
+	uint8_t want_con0 = (uint8_t)(r->wf_vcn33_before[2] & 0x03u);
+	uint8_t want_vsel = (uint8_t)(r->wf_vcn33_before[0] & 0x0fu);
+	uint8_t after = 0u;
+	if (conn_pmif_vcn33_update(MTK_PMIC_REG_VCN33_2_CON0, 0x03u, want_con0) != 0 ||
+	    conn_pmif_rd8(MTK_CONN_PMIC_SID_MT6368, MTK_PMIC_REG_VCN33_2_CON0, &after) != 0 ||
+	    (after & 0x03u) != want_con0) {
+		r->wf_vcn33_restored = false;
+		return false;
+	}
+	if (conn_pmif_vcn33_update(MTK_PMIC_REG_VCN33_2_VOSEL, 0x0fu, want_vsel) != 0 ||
+	    conn_pmif_rd8(MTK_CONN_PMIC_SID_MT6368, MTK_PMIC_REG_VCN33_2_VOSEL, &after) != 0 ||
+	    (after & 0x0fu) != want_vsel) {
+		r->wf_vcn33_restored = false;
+		return false;
+	}
+	r->wf_vcn33_restored = true;
+	return true;
+}
+
+static bool
+conn_wf_top_restore(struct mtk_conninfra_result *r)
+{
+	bool ok = true;
+	if (r->wf_force_on) {
+		if (!conn_rmw32(r, MTK_CONN_HOST_WF_FORCE_ON_PA, 1u, 0u)) {
+			ok = false;
+		}
+		r->wf_force_on = false;
+	}
+	if (!r->wf_top_owned) {
+		return ok && r->wf_top_restored;
+	}
+	uint32_t rgu_cur = 0u;
+	if (!conn_rmw32(r, MTK_CONN_RGU_WF_CPU_RST_PA, 1u, 0u) ||
+	    !conn_rmw32(r, MTK_CONN_RGU_WF_SW_RST_PA, 1u, 0u) ||
+	    !conn_rd32(MTK_CONN_RGU_WFSYS_ON_PA, &rgu_cur) ||
+	    !conn_wr32(r, MTK_CONN_RGU_WFSYS_ON_PA, MTK_WF_RGU_KEY | (rgu_cur & ~(0xffff0000u | (1u << 7)))) ||
+	    !conn_rmw32(r, MTK_CONN_CFG_ON_C2W_SLP_PA, 1u, 1u)) {
+		ok = false;
+	}
+	r->wf_top_restored = ok;
+	return ok;
+}
+
+static bool
+conn_wf_bringup_phase2(struct mtk_conninfra_result *r)
+{
+	uint32_t v = 0u;
+
+	/* Gate 7.1: Enable MT6368 SID5 VCN33_2 (3.30V = 0x0D) with verified MON readback */
+	r->stage = 70u;
+	r->wf_vcn33_owned = true;
+	r->wf_vcn33_restored = false;
+	if (conn_pmif_vcn33_update(MTK_PMIC_REG_VCN33_2_VOSEL, 0x0fu, 0x0du) != 0 ||
+	    conn_pmif_vcn33_update(MTK_PMIC_REG_VCN33_2_CON0, 0x03u, 0x01u) != 0) {
+		r->code = MTK_WIFI_ERR_WF_VCN33;
+		wifi_log("mtk-wifi: [Gate 7] MT6368 VCN33_2 write failed\n");
+		return false;
+	}
+	conn_delay_us(500u);
+	if (conn_pmif_rd8(MTK_CONN_PMIC_SID_MT6368, MTK_PMIC_REG_VCN33_2_MON, &r->wf_vcn33_mon) != 0 ||
+	    r->wf_vcn33_mon == 0u) {
+		r->code = MTK_WIFI_ERR_WF_VCN33;
+		wifi_log("mtk-wifi: [Gate 7] MT6368 VCN33_2_MON did not assert (mon=0x%02x)\n", r->wf_vcn33_mon);
+		return false;
+	}
+
+	/* Gate 7.2: Wake conninfra for WF, enable COEX/PTA clkgen, power on WFSYS top */
+	r->stage = 71u;
+	if (!conn_rmw32(r, MTK_CONN_HOST_WF_FORCE_ON_PA, 1u, 1u)) {
+		r->code = MTK_WIFI_ERR_IO;
+		return false;
+	}
+	r->wf_force_on = true;
+	conn_delay_us(200u);
+	if (!conn_wf_poll32(MTK_CONN_INFRA_VER_PA, 0xffffffffu, MTK_CONN_EXPECTED_IP_VER, 10u, 1000u, &v) ||
+	    !conn_wf_poll32(MTK_CONN_CFG_ON_PWRCTL1_PA, 1u << 16, 1u << 16, 20u, 500u, &v)) {
+		r->code = MTK_WIFI_ERR_WF_PWR_TIMEOUT;
+		wifi_log("mtk-wifi: [Gate 7] conninfra WF force-on timeout v=0x%08x\n", v);
+		return false;
+	}
+	if (!conn_wr32(r, MTK_CONN_CLKGEN_COEX0_PA, 0x01010101u) ||
+	    !conn_wr32(r, MTK_CONN_CLKGEN_COEX1_PA, 0x00000101u) ||
+	    !conn_rmw32(r, MTK_CONN_RGU_WF_CPU_RST_PA, 1u, 0u) ||
+	    !conn_rmw32(r, MTK_CONN_CFG_ON_C2W_SLP_PA, 1u, 0u)) {
+		r->code = MTK_WIFI_ERR_IO;
+		return false;
+	}
+	if (!conn_rd32(MTK_CONN_RGU_WFSYS_ON_PA, &v)) {
+		r->code = MTK_WIFI_ERR_IO;
+		return false;
+	}
+	r->wf_top_owned = true;
+	r->wf_top_restored = false;
+	if (!conn_wr32(r, MTK_CONN_RGU_WFSYS_ON_PA, MTK_WF_RGU_KEY | (1u << 7) | (v & ~(0xffff0000u | (1u << 7)))) ||
+	    !conn_rmw32(r, MTK_CONN_RGU_WF_SW_RST_PA, 1u, 1u)) {
+		r->code = MTK_WIFI_ERR_IO;
+		return false;
+	}
+
+	r->stage = 72u;
+	if (!conn_wf_poll32(MTK_CONN_HOST_WFSYS_PWR_PA, 1u << 30, 1u << 30, 50u, 500u, &v)) {
+		r->code = MTK_WIFI_ERR_WF_PWR_TIMEOUT;
+		wifi_log("mtk-wifi: [Gate 7] WFSYS_RGU_OFF timeout pwr=0x%08x\n", v);
+		return false;
+	}
+	if (!conn_wf_poll32(MTK_CONN_CFG_ON_C2W_RDY_PA, (1u << 29) | (1u << 31), 0u, 100u, 500u, &v) ||
+	    !conn_wf_poll32(MTK_WF_TOP_SLPPROT_RDY_PA, (1u << 23) | (1u << 21), 0u, 100u, 500u, &v)) {
+		r->code = MTK_WIFI_ERR_WF_SLP_TIMEOUT;
+		wifi_log("mtk-wifi: [Gate 7] WFSYS sleep protect timeout v=0x%08x\n", v);
+		return false;
+	}
+
+	/* Gate 7.3 (WF-M1): WF_TOP_CFG_IP_VERSION */
+	r->stage = 73u;
+	bool ip_ok = false;
+	for (uint32_t i = 0; i < 20u; i++) {
+		if (!conn_rd32(MTK_WF_TOP_CFG_IP_VER_PA, &r->wf_ip_ver)) {
+			r->code = MTK_WIFI_ERR_IO;
+			return false;
+		}
+		if (r->wf_ip_ver != 0u && r->wf_ip_ver != 0xffffffffu && ((r->wf_ip_ver >> 24) == 0x02u)) {
+			ip_ok = true;
+			break;
+		}
+		conn_delay_us(500u);
+	}
+	if (!ip_ok) {
+		r->code = MTK_WIFI_ERR_WF_IP_VER;
+		wifi_log("mtk-wifi: [Gate 7] WF-M1 IP_VER invalid got=0x%08x\n", r->wf_ip_ver);
+		return false;
+	}
+
+	/* Gate 7.4: WFSYS bus timeout, DEBUG_CTRL_AO, and ROM EMI verify/stage */
+	r->stage = 74u;
+	if (!conn_rmw32(r, MTK_WF_MCU_CONFG_LS_CTL_PA, 0x000000ffu, 0x00000003u) ||
+	    !conn_rmw32(r, MTK_WF_MCU_CONFG_LS_CTL_PA, (1u << 28) | (1u << 31), (1u << 28) | (1u << 31)) ||
+	    !conn_wr32(r, MTK_WF_MCU_BUS_REMAP_PA, 0x810f0000u) ||
+	    !conn_rmw32(r, MTK_WF_AP2WF_REMAP1_0_PA, 1u << 3, 1u << 3) ||
+	    !conn_rmw32(r, MTK_WF_AP2WF_REMAP1_0_PA, 1u << 9, 1u << 9) ||
+	    !conn_rmw32(r, MTK_WF_AP2WF_REMAP1_0_PA, 1u << 9, 0u) ||
+	    !conn_rmw32(r, MTK_WF_AP2WF_REMAP1_0_PA, 0xffff0000u, 0x04f50000u) ||
+	    !conn_rmw32(r, MTK_WF_AP2WF_REMAP1_C_PA, 1u << 8, 1u << 8) ||
+	    !conn_rmw32(r, MTK_WF_AP2WF_REMAP1_0_PA, (1u << 4) | (1u << 3) | (1u << 2), (1u << 4) | (1u << 3) | (1u << 2))) {
+		r->code = MTK_WIFI_ERR_IO;
+		return false;
+	}
+	if (!conn_wf_stage_rom_emi(r)) {
+		return false;
+	}
+
+	/* Gate 7.5 (WF-M2): Route monitor flag, release WF CPU reset, poll 0x1D1E */
+	r->stage = 75u;
+	if (!conn_rmw32(r, MTK_CONN_HOST_MON_EN_PA, 1u, 1u) ||
+	    !conn_rmw32(r, MTK_CONN_HOST_MON_SEL_PA, 0x1fu, 0x0cu) ||
+	    !conn_rmw32(r, MTK_CONN_RGU_WF_CPU_RST_PA, 1u, 1u)) {
+		r->code = MTK_WIFI_ERR_IO;
+		return false;
+	}
+	bool rom_ok = conn_wf_poll32(MTK_CONN_HOST_MON_OUT_PA, 0xffffffffu, MTK_WF_MCU_ROM_DONE_EXPECT, 1000u, 1000u, &r->wf_monflg);
+	(void)conn_rd32(MTK_WF_TOP_CFG_ON_ROM_IDX_PA, &r->wf_rom_idx);
+	(void)conn_rmw32(r, MTK_CONN_HOST_WF_FORCE_ON_PA, 1u, 0u);
+	r->wf_force_on = false;
+	if (!rom_ok) {
+		r->code = MTK_WIFI_ERR_WF_ROM_IDLE;
+		wifi_log("mtk-wifi: [Gate 7] WF-M2 ROM idle timeout mon=0x%08x rom_idx=0x%08x\n",
+		    r->wf_monflg, r->wf_rom_idx);
+		return false;
+	}
+
+	/* Gate 7.6 (WF-M3): BN0_LPCTL DRV_OWN + WFDMA 0x18024000 telemetry */
+	r->stage = 76u;
+	if (!conn_wr32(r, MTK_CONN_HOST_LPCTL_PA, 1u << 1) ||
+	    !conn_wf_poll32(MTK_CONN_HOST_LPCTL_PA, 1u << 2, 0u, 40u, 500u, &r->wf_lpctl)) {
+		r->code = MTK_WIFI_ERR_WF_DRV_OWN;
+		wifi_log("mtk-wifi: [Gate 7] WF-M3 BN0_LPCTL DRV_OWN timeout lpctl=0x%08x\n", r->wf_lpctl);
+		return false;
+	}
+	(void)conn_wr32(r, MTK_CONN_HOST_IRQ_STAT_PA, 1u);
+	(void)conn_rd32(MTK_WF_WFDMA0_INT_STA_PA, &r->wf_wfdma_sta);
+	(void)conn_rd32(MTK_WF_WFDMA0_INT_ENA_PA, &r->wf_wfdma_ena);
+	(void)conn_rd32(MTK_WF_WFDMA0_GLO_CFG_PA, &r->wf_wfdma_glo);
+	r->wf_ok = true;
+	wifi_log("mtk-wifi: [Gate 7] Phase 2 WFSYS PASS ip=0x%08x mon=0x%08x lpctl=0x%08x wfdma=0x%08x/0x%08x/0x%08x\n",
+	    r->wf_ip_ver, r->wf_monflg, r->wf_lpctl, r->wf_wfdma_sta, r->wf_wfdma_ena, r->wf_wfdma_glo);
+	return true;
+}
+
 static void
 conn_unwind_all(struct mtk_conninfra_result *r)
 {
 	uint32_t state_check = 0;
+
+	if (r->wf_top_owned || r->wf_force_on) {
+		if (!conn_wf_top_restore(r)) {
+			r->code = MTK_WIFI_ERR_RESTORE_FAIL;
+		}
+	}
+	if (r->wf_vcn33_owned) {
+		if (!conn_wf_vcn33_restore(r)) {
+			r->code = MTK_WIFI_ERR_RESTORE_FAIL;
+		}
+	}
 
 	if (r->conn_owned) {
 		r->conn_restored = conn_domain_restore(r);
@@ -808,6 +1298,8 @@ conn_probe_core(uint32_t mode, struct mtk_conninfra_result *r)
 	r->rf_restored = true;
 	r->conn_restored = true;
 	r->pins_restored = true;
+	r->wf_vcn33_restored = true;
+	r->wf_top_restored = true;
 
 	if (mode == 0u) {
 		r->code = MTK_WIFI_DISABLED;
@@ -1043,6 +1535,10 @@ conn_probe_core(uint32_t mode, struct mtk_conninfra_result *r)
 		}
 		wifi_log("mtk-wifi: [Gate 5] ext_ok=%u code=%u op=%u thermal=0x%08x\n",
 		    (unsigned)r->ext_ok, r->code, r->atf_op, r->thermal_raw);
+		conn_wf_ro_audit(r);
+		if (mode >= 3u && r->ext_ok) {
+			(void)conn_wf_bringup_phase2(r);
+		}
 	}
 
 unwind:
@@ -1050,7 +1546,8 @@ unwind:
 	conn_unwind_all(r);
 	g_wifi_active = false;
 
-	if (r->code == MTK_WIFI_OK && r->conn_restored && r->pins_restored && r->rf_restored && !r->clock_off_failed) {
+	if (r->code == MTK_WIFI_OK && r->conn_restored && r->pins_restored && r->rf_restored &&
+	    r->wf_top_restored && r->wf_vcn33_restored && !r->clock_off_failed) {
 		wifi_log("mtk-wifi: Phase 1 PASS (ip=0x%08x csr=0x%08x adie=0x%08x spi=0x%08x fw=%u/%u ctl=0x%08x restored=1)\n",
 		    r->conn_ip_ver, r->host_csr_own, r->adie_cfg_id, r->adie_spi_id,
 		    r->fwpack_found, r->fwpack_checked, r->ctl_after);
@@ -1076,13 +1573,15 @@ conn_quiesce_core(void)
 	if (g_wifi_res.mode != 0u) {
 		char qbuf[200];
 		snprintf(qbuf, sizeof(qbuf),
-		    "mtk-wifi: [quiesce] mode=%u code=%u stage=%u op=%u ip=0x%08x csr=0x%08x adie=0x%08x spi=0x%08x fw=%u/%u rest=%u/%u/%u\n",
+		    "mtk-wifi: [quiesce] mode=%u code=%u stage=%u op=%u ip=0x%08x csr=0x%08x adie=0x%08x spi=0x%08x fw=%u/%u wf=%u(0x%08x/0x%08x) rest=%u/%u/%u/%u/%u\n",
 		    g_wifi_res.mode, g_wifi_res.code, g_wifi_res.stage, g_wifi_res.atf_op,
 		    g_wifi_res.conn_ip_ver, g_wifi_res.host_csr_own,
 		    g_wifi_res.adie_cfg_id, g_wifi_res.adie_spi_id,
 		    g_wifi_res.fwpack_found, g_wifi_res.fwpack_checked,
+		    (unsigned)g_wifi_res.wf_ok, g_wifi_res.wf_ip_ver, g_wifi_res.wf_monflg,
 		    (unsigned)g_wifi_res.conn_restored, (unsigned)g_wifi_res.pins_restored,
-		    (unsigned)g_wifi_res.rf_restored);
+		    (unsigned)g_wifi_res.rf_restored, (unsigned)g_wifi_res.wf_top_restored,
+		    (unsigned)g_wifi_res.wf_vcn33_restored);
 		ramoops_console_line(qbuf);
 	}
 #endif
@@ -1146,7 +1645,7 @@ hakios_mtk_wifi_init(void)
 		g_wifi_res.code = MTK_WIFI_DISABLED;
 		return;
 	}
-	if (!conn_map_pages()) {
+	if (!conn_map_pages(mode)) {
 		g_wifi_res.mode = mode;
 		g_wifi_res.code = MTK_WIFI_ERR_IO;
 		wifi_log("mtk-wifi: ml_io_map failed for MT6897 Connsys MMIO pages\n");
@@ -1159,5 +1658,15 @@ void
 hakios_mtk_wifi_quiesce(void)
 {
 	conn_quiesce_core();
+}
+
+bool
+hakios_mtk_hw_present(void)
+{
+	if (g_wifi_res.spm_cfg != 0u && g_wifi_res.spm_cfg != 0xffffffffu) {
+		return true;
+	}
+	const struct mtk_cpufreq_result *cf = mtk_cpufreq_get_last_result();
+	return cf != NULL && cf->domains_applied > 0u;
 }
 #endif /* KERNEL */

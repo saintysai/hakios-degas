@@ -18,30 +18,30 @@ CACHE = ROOT / 'work/m1-tools-01'
 Q = CACHE / 'root/usr'
 E = CACHE / 'efi2/root/usr'
 BIOS = E / 'share/qemu-efi-aarch64/QEMU_EFI.fd'
-WORK = ROOT / 'work/degas-hw-boot-10a'
-BOOTIMG_WORK = ROOT / 'work/degas-hakios-bootimg-10a'
+WORK = ROOT / 'work/degas-hw-boot-10b'
+BOOTIMG_WORK = ROOT / 'work/degas-hakios-bootimg-10b'
 LOADER = WORK / 'loader/degas_xnu_loader_ios27_qemu_nouart.efi'
 OUTDIR = WORK / 'qemu-proof'
-PAYLOAD = OUTDIR / 'payload-run10a-qemu.bin'
+PAYLOAD = OUTDIR / 'payload-run10b-qemu.bin'
 SYSTEM = OUTDIR / 'system27-prune-metal.apfs'
 BOOT_ROOT_APFS = WORK / 'boot-root-degas-ios27.apfs'
 MTK_UFS_C = WORK / 'xnu-12377-degas-hw/bsd/dev/board/mtk_ufs.c'
 FLAT_MANIFEST = BOOTIMG_WORK / 'degas_hakios_flat.manifest.json'
-BOOTB_IMG = BOOTIMG_WORK / 'boot_b_degas_hakios_os305_run10a.img'
+BOOTB_IMG = BOOTIMG_WORK / 'boot_b_degas_hakios_os305_run10b.img'
 PAYLOAD_BASE = 0xF0000000
 PERSISTENT_RAM_SIG = 0x43474244
 
-LOADER_LIVE_VA = 0xfffffff007d39360
+LOADER_LIVE_VA = 0xfffffff007d3d360
 KERNEL_MH_VA = 0xFFFFFFF007004000
 LOADER_LIVE_DELTA = LOADER_LIVE_VA - KERNEL_MH_VA  # 0x00d2d360
 LOADER_LIVE_STOP_OFF = 0x48
 
-EXPECTED_KERNEL_SIZE = 19045536
-EXPECTED_KERNEL_SHA256 = '11a6e06ed5d55d08e5df6b8b6d38f747257ee7c3dce018083fc92fe427e2468c'
-EXPECTED_RAMDISK_SHA256 = 'd03c19e20e287f4a8af2c84a587ad5e6f44edc594969c0a8d5fc142c7f369522'
-EXPECTED_EFI_SHA256 = '8173167a6e9bdba9dc2b983740c41c8acf2cfb48af2a8bc20c21c47582d1025b'
-EXPECTED_XNUP_SHA256 = '2981d1185a32a43fd312ffc63769e401bf19767a334903fdbad4a6be76d394c4'
-EXPECTED_BOOTB_SHA256 = 'a208eaa2284b94ae25eff3082ba4ebc3a0527bb3679b2e1a33e9b26ab94b3425'
+EXPECTED_KERNEL_SIZE = 19062824
+EXPECTED_KERNEL_SHA256 = '0593e96bed10f21e5ee239ca28052527598185c221d32aa493772b8bd3ceb0b9'
+EXPECTED_RAMDISK_SHA256 = '9cd14b0cba15a30e764e1e5bd824de626fe2ae9ef23eb9816c7096b58fdd2538'
+EXPECTED_EFI_SHA256 = '2694633e2ba835babef970304e2419d0b2b684023b432aba462360f9f0906d28'
+EXPECTED_XNUP_SHA256 = 'bb2d47a7077de03cbeb1357135cde51879146a12be0da192ef0bd1996f353cf9'
+EXPECTED_BOOTB_SHA256 = 'a68265077aba98761d62e67c76abe0ca4209b16cdcf4e4b3e192524322f46d9a'
 EXPECTED_MTK_UFS_SHA256 = '30fab6c6674fbb2c036ee0a42164616477077555ae950597875c9356d3ebdc3e'
 EXPECTED_HW_CMDLINE = (
     'cpus=8 rd=md0 root_apfs=ufs_darwin mtk_ufs=1 mtk_buttons=1 mtk_touch=1 mtk_mali=3 mtk_mali_opp=20 mtk_mali_async=1 mtk_mali_idle_ms=250 mtk_cpufreq=3 mtk_wifi=1 gpu=1 metal=1 poster_collections=1 fb_filter=0 fb_calm_hz=60 arcturus_hud=0 backlight=2 bl_backend=soft launchd_unsecure_cache=1 bigcore=1 serial=0 debug=0x8'
@@ -55,8 +55,8 @@ def verify_apfs_gate3():
     c = apfs.Container(str(BOOT_ROOT_APFS))
     vol = c.volumes()[0]
     expected = {
-        '/hakios/lib/libhakiosair.dylib': (0o755, 13336208, 'ecfd208999863d86b57997e94b6cb7bd05054cd3f061c0e9f383cdc85cedabce'),
-        '/hakios/lib/HakiosMetal.bundle/HakiosMetal': (0o755, 384976, '213bf6effbb5edf8341ecfdef4ea1e74fadc50532c98db6ff45c3817b27b5810'),
+        '/hakios/lib/libhakiosair.dylib': (0o755, 13336208, 'daf8ad196d1cdc382e751448ab69a1fb091f555efe08242ce240d2ad646420db'),
+        '/hakios/lib/HakiosMetal.bundle/HakiosMetal': (0o755, 385824, 'b762cc2100022bbec1b70ab00471492fcc7a7f18226e15e7a48df7ebdb171d1a'),
         '/hakios/lib/HakiosMetal.bundle/Info.plist': (0o644, 762, 'acd083167b11b33fd07bdef6d113189b493c2131b2ce93ecf47bea8055c4271b'),
         '/hakios/lib/libhakios-sb.dylib': (0o755, 141344, '9f254082b67d332670896d98960549317ed05f3b721bff0c0086e02b95fd0ce8'),
         '/hakios/lib/libhakios-mad.dylib': (0o755, 69392, '6400e5f4a05384bc602a75afeb96de22779c7937eb9a3137bc5a3f7ab3c807d6'),
@@ -328,13 +328,13 @@ def main():
     gate3_apfs_ok, gate3_apfs_details = verify_apfs_gate3()
     gate8_budget_ok, gate8_unpack_ok, gate8_details = verify_budget_and_unpack_gate8()
 
-    serial_log = OUTDIR / 'run10a-qemu-serial.log'
-    ramoops_bin = OUTDIR / 'run10a-qemu-ramoops.bin'
-    ramoops_txt = OUTDIR / 'run10a-qemu-ramoops.txt'
-    bootlogo_png = OUTDIR / 'run10a-bootlogo.png'
-    applelogo_png = OUTDIR / 'run10a-applelogo.png'
-    sock_path = Path(f'/tmp/run10a-qemu-console-{os.getpid()}.sock')
-    gdb_sock_path = Path(f'/tmp/run10a-qemu-gdb-{os.getpid()}.sock')
+    serial_log = OUTDIR / 'run10b-qemu-serial.log'
+    ramoops_bin = OUTDIR / 'run10b-qemu-ramoops.bin'
+    ramoops_txt = OUTDIR / 'run10b-qemu-ramoops.txt'
+    bootlogo_png = OUTDIR / 'run10b-bootlogo.png'
+    applelogo_png = OUTDIR / 'run10b-applelogo.png'
+    sock_path = Path(f'/tmp/run10b-qemu-console-{os.getpid()}.sock')
+    gdb_sock_path = Path(f'/tmp/run10b-qemu-gdb-{os.getpid()}.sock')
     for f in (serial_log, sock_path, gdb_sock_path):
         if f.exists():
             f.unlink()
@@ -608,7 +608,7 @@ def main():
 
             live_run8i_libs_ok = (
                 bool(re.search(r'-rwxr-xr-x\s+1\s+13336208\s+/hakios/lib/libhakiosair\.dylib', final_txt)) and
-                bool(re.search(r'-rwxr-xr-x\s+1\s+384976\s+/hakios/lib/HakiosMetal\.bundle/HakiosMetal', final_txt)) and
+                bool(re.search(r'-rwxr-xr-x\s+1\s+385824\s+/hakios/lib/HakiosMetal\.bundle/HakiosMetal', final_txt)) and
                 bool(re.search(r'-rw-r--r--\s+1\s+762\s+/hakios/lib/HakiosMetal\.bundle/Info\.plist', final_txt)) and
                 bool(re.search(r'-rwxr-xr-x\s+1\s+141344\s+/hakios/lib/libhakios-sb\.dylib', final_txt)) and
                 bool(re.search(r'-rwxr-xr-x\s+1\s+69392\s+/hakios/lib/libhakios-mad\.dylib', final_txt)) and
@@ -688,7 +688,7 @@ def main():
                 ('mtk-disp: [quiesce]' + ln.split('mtk-disp: [quiesce]', 1)[1]).strip()
                 for ln in final_lines if 'mtk-disp: [quiesce]' in ln
             ]
-            tail_window = '\n'.join(final_lines[-40:]) if final_lines else ''
+            tail_window = '\n'.join(final_lines[-80:]) if final_lines else ''
             quiesce_telemetry_ok = (
                 len(quiesce_cpufreq_1) == 1 and
                 len(quiesce_cpufreq_2) == 1 and
@@ -753,11 +753,11 @@ def main():
                 'gate30_loader_return_quiesce_telemetry': quiesce_telemetry_ok,
                 'gate31_run9a_soft_backlight_active': ('backlight: board degas-mt6897, backend soft, level 600' in final_txt),
                 'gate32_run9a_kva_buffer_headroom_3600mb': bool(re.search(r'memory: addresses for buffers: \d+ and \d+ of [34]\d\d\d MB each', final_txt)),
-                'gate33_run10a_uefi_gpt_super_fwpack_collected': (
+                'gate33_run10b_uefi_gpt_super_fwpack_collected': (
                     'DEGAS_GPT_SCAN parts=97 slot=_b' in serial_log.read_text(errors='replace') and
                     'DEGAS_FWPACK_OK files=4' in serial_log.read_text(errors='replace')
                 ),
-                'gate34_run10a_xnu_fwpack_mapped_and_logged': (
+                'gate34_run10b_xnu_fwpack_mapped_and_logged': (
                     'firmware-pack: FWPK ready (4 files,' in final_txt and
                     'mali_csffw.bin (65536 B)' in final_txt and
                     'focaltech_ts_fw_degas.bin (40010 B)' in final_txt
@@ -765,7 +765,7 @@ def main():
                 'gate35_mtk_wifi_p1_start_and_fwpack_mac': (
                     'mtk-wifi: starting MT6897 Connsys Phase 1 probe (mtk_wifi=1, target=soc7_0/MT6637)' in final_txt and
                     'mtk-wifi: [Gate 0] fwpack found wifi.cfg (16 B)' in final_txt and
-                    'mtk-wifi: [Gate 0] fwpack=1/5 mac=' in final_txt
+                    'mtk-wifi: [Gate 0] fwpack=1/7 mac=' in final_txt
                 ),
                 'gate36_mtk_wifi_p1_qemu_safe_abort_zero_writes': (
                     'mtk-wifi: [Gate 1] SPM CONN absent/emulated' in final_txt and
@@ -774,8 +774,13 @@ def main():
                     'mtk-wifi: [Gate 3]' not in final_txt and
                     'mtk-wifi: [Gate 4]' not in final_txt
                 ),
+                'gate37_run10b_fb_dirty_active_and_dvfsrc_qemu_safe': (
+                    len(quiesce_disp_lines) == 1 and
+                    bool(re.search(r'dirty_skip=[1-9]\d*%', quiesce_disp_lines[0])) and
+                    'dvfsrc=' not in quiesce_disp_lines[0]
+                ),
             }
-            assert len(gates) == 36, f'Expected 36 gates, got {len(gates)}'
+            assert len(gates) == 37, f'Expected 37 gates, got {len(gates)}'
 
             checks_38_ok = ('=== 38 checks, 0 failed ===' in final_txt)
 
@@ -812,9 +817,9 @@ def main():
                 'gates': gates,
                 'milestones': milestones,
             }
-            (OUTDIR / 'run10a-qemu-summary.json').write_text(json.dumps(summary, indent=2) + '\n', encoding='utf-8')
+            (OUTDIR / 'run10b-qemu-summary.json').write_text(json.dumps(summary, indent=2) + '\n', encoding='utf-8')
             print(json.dumps(summary, indent=2), flush=True)
-            assert summary['all_gates_pass'], 'One or more Run 8I QEMU gates FAILED!'
+            assert summary['all_gates_pass'], 'One or more Run 10B QEMU gates FAILED!'
             assert checks_38_ok, '38 checks did not pass!'
             assert len(err_lines) == 0, f'dyld/CS errors detected: {err_lines}'
         finally:

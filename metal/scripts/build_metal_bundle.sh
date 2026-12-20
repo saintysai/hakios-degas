@@ -2,7 +2,7 @@
 set -euo pipefail
 
 BASE=/home/boxd/HakiOS-degas
-WORK="$BASE/work/degas-mali-metal-09i"
+WORK="$BASE/work/degas-mali-metal-10b"
 SRC="$WORK/src"
 OBJ="$WORK/obj"
 OUT="$WORK/out"
@@ -17,9 +17,9 @@ SDK="$BASE/work/xnu-sdk-01/iPhoneOS16.5.sdk"
 PACSTRIP="$BASE/work/ios27-rootfs-01/hostbin/pacstrip"
 LDID="$BASE/work/ios27-rootfs-01/hostbin/ldid"
 
-if [ -f "$BASE/work/degas-mali-mesa-09i/out-darwin-v11/libhakiosair.dylib" ] && [ -f "$BASE/work/degas-mali-mesa-09i/exported-symbols.txt" ]; then
-    AIR_DYLIB="$BASE/work/degas-mali-mesa-09i/out-darwin-v11/libhakiosair.dylib"
-    EXPORTED="$BASE/work/degas-mali-mesa-09i/exported-symbols.txt"
+if [ -f "$BASE/work/degas-mali-mesa-10b/out-darwin-v11/libhakiosair.dylib" ] && [ -f "$BASE/work/degas-mali-mesa-10b/exported-symbols.txt" ]; then
+    AIR_DYLIB="$BASE/work/degas-mali-mesa-10b/out-darwin-v11/libhakiosair.dylib"
+    EXPORTED="$BASE/work/degas-mali-mesa-10b/exported-symbols.txt"
 elif [ -f "$BASE/work/degas-mali-mesa-07/out-darwin-v11/libhakiosair.dylib" ] && [ -f "$BASE/work/degas-mali-mesa-07/exported-symbols.txt" ]; then
     AIR_DYLIB="$BASE/work/degas-mali-mesa-07/out-darwin-v11/libhakiosair.dylib"
     EXPORTED="$BASE/work/degas-mali-mesa-07/exported-symbols.txt"

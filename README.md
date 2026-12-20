@@ -9,7 +9,7 @@ Experimental port of Apple's open-source **XNU 12377.121.6 (Darwin 27)** kernel 
 
 ---
 
-## Current Status (Run 10A)
+## Current Status (Run 10B)
 
 Booting all the way into **iOS 27.2 SpringBoard + Liquid Glass** on real Xiaomi 14T hardware via **Slot B (`boot_b`)**, while keeping Slot A (Android / HyperOS / ColorOS) and LK untouched.
 
@@ -19,20 +19,21 @@ Booting all the way into **iOS 27.2 SpringBoard + Liquid Glass** on real Xiaomi 
 | --- | --- | --- |
 | **Boot Chain (LK -> Project Mu UEFI -> XNU)** | Working | Android boot header v4 (`pack_degas_v4.py`), `degas_boot_stub.S`, `SILICIUM_UEFI_HAKIOS` + `degas_xnu_loader.efi` |
 | **UEFI ADB & On-Device Firmware Reader** | Working | Native MT6897 **MTU3 USB** ADB shell/push/pull inside UEFI (`uefi/loader/v080/usb/`) + read-only EROFS/Ext4 Android partition reader (`uefi/loader/v080/fs/`) |
-| **Display (`CSOT panel36` 1220x2712)** | Working | Inherited LK framebuffer (`0xFCC2F000`), write-combining (`fb_nc=1`), clean `MiniIOMobileFramebuffer` swap path |
+| **Display (`CSOT panel36` 1220x2712)** | Working | Inherited LK framebuffer (`0xFCC2F000`), write-combining (`fb_nc=1`), row-wise dirty-skip shadow (`fb_dirty=1`) across both `fBackBuffer` (`bl_backend=soft`) and direct paths, plus RO MT6897 DVFSRC telemetry (`0x1c00f000`) |
 | **UFS Storage (`darwin` partition)** | Working | Native MT6897 UFSHCI driver (`mtk_ufs.c`), mounts iOS 27.2 APFS root from UFS |
 | **Touchscreen (`FocalTech FT3683`)** | Working | Native SPI/I2C touch driver (`mtk_ft3683.c`) |
 | **Hardware Buttons & Clean Return** | Working | Volume/Power keys (`mtk_buttons.c`), warm return/quiesce with `ramoops` log persistence |
 | **CPUFreq / PMIF** | Working | MT6897 CPU frequency scaling (`mtk_cpufreq.c`) and SPMI/PMIF (`mtk_pmif.c`) |
-| **Mali-G615 MC6 GPU (Panthor CSF)** | Working | GPUEB power/OPP (`1.077 GHz` verified), CSF MCU firmware boot, 48-bit LPAE MMU, Panthor UAPI (`BoardPanthor.cpp`). Run 9G measured 20,660/20,660 completed GPU jobs with 0 MMU/CS faults and ~48 fps average. Run 9I adds spin/backoff/BO-cache latency fixes |
-| **Metal + AIR -> Panfrost Valhall v11** | Working (WIP icons) | Mesa 26.2.5 Panfrost v11 + AIR-to-NIR (`mesa/overlay/src/compiler/air/`) + `HakiosMetal.bundle` (`metal/`). Liquid Glass, widgets, wallpapers, and SpringBoard render on GPU |
-| **Wi-Fi (`MT6637` Connac 2.x `soc7_0`)** | Phase 1 (Bring-up) | Run 10A adds `mtk_conninfra.{h,c}` (gated by `mtk_wifi=1`): FirmwarePack verification, MT6363 `VRFIO18`/`VCN13` rails, SCPSYS `CONN` + `ifr_bus`, EL3 ATF `0xc2000534` A-die `0x66378a01` handshake, and mandatory reverse unwind. Full WFSYS/WFDMA/`en0` data path is planned for Phase 2-3 |
-| **Bluetooth / Audio / Modem / Camera** | Not started | Planned after Wi-Fi Phase 2-3 |
+| **Mali-G615 MC6 GPU (Panthor CSF)** | Working | GPUEB power/OPP (`1.077 GHz` verified), CSF MCU firmware boot, 48-bit LPAE MMU, Panthor UAPI (`BoardPanthor.cpp`). Run 9G measured 20,660/20,660 completed GPU jobs with 0 MMU/CS faults and ~48 fps average; Run 9I/10B adds `VM_BIND` / `0x46` spin/backoff/stack-buffer/BO-cache latency fixes |
+| **Metal + AIR -> Panfrost Valhall v11** | Working (10B CC fixes) | Mesa 26.2.5 Panfrost v11 + AIR-to-NIR (`mesa/overlay/src/compiler/air/`) + `HakiosMetal.bundle` (`metal/`). Run 10B fixes Panfrost sparse-MRT tilebuffer aliasing (`pan_desc.c:1008`), Metal `[0,1]` Z clipping (`clip_halfz=1`), early-error function-constant clearing, `rw_clean_texture_usage` `0x17` mask, `storageMode` retention, and per-kind `path_summary` diagnostics |
+| **Wi-Fi (`MT6637` Connac 2.x `soc7_0`)** | Phase 2 (WFSYS bring-up) | `mtk_conninfra.{h,c}` supports `mtk_wifi=1` (default Phase 1 ConnInfra + EL3 ATF `0xc2000534` A-die `0x66378a01`), `mtk_wifi=2` (Phase 2 RO MT6368 `VCN33_2` + EMI preload audit), and `mtk_wifi=3` (active WFSYS bring-up `0x5746` -> WF-M1/M2 `0x1D1E`/M3 `BN0_LPCTL DRV_OWN` + WFDMA telemetry with mandatory full reverse unwind). Full `en0` TX/RX data path is planned for Phase 3 |
+| **Bluetooth / Audio / Modem / Camera** | Not started | Planned after Wi-Fi Phase 3 |
 
-### Known Issues
+### Run 10B Highlights & Known Issues
 
-- **Hollow `CAShapeLayer` icons in Control Center:** Static SF Symbol / bitmap icons (Wi-Fi, Airplane, AirDrop, Brightness sun, Orientation padlock body) render solid, while `CAShapeLayer` vector paths (Mute bell, Play triangle, Focus moon, Volume speaker) currently draw only ~1px outlines. Root-cause forensics point to QuartzCore's `path_rect` interior span draw (`path_rect_vert_lph` / `path_rect_frag_lph`) vs `path_cubic` edge strokes.
-- **UI frame pacing under heavy glass composition:** Run 9G averaged 48.3 fps overall with dips during Control Center glass compositing; Run 9I/10A includes Mali scheduler spin/backoff, stack-buffer, and Panfrost BO cache optimizations pending hardware re-measurement.
+- **Control Center `CAShapeLayer` icons (Run 10B fix, pending hardware verification):** Fixed three root causes behind hollow vector icons: Panfrost `pan_emit_rt` sparse-MRT dummy RT tilebuffer aliasing (`RT0=BGRA8, RT1=NULL, RT2=R16F`), Metal `rw_clean_texture_usage` leaking internal bit `0x8` into `rwa_texture_create`, and `HakiosMetalTexture` dropping `storageMode` / stale thread-local function constants on early `rwa_render_create` errors. Added per-kind `path_summary` counters and deduped `ignored_setter` telemetry.
+- **UI frame pacing & display bandwidth (Run 9I + Run 10B, pending hardware verification):** Bundles Run 9I Mali scheduler/BO-cache/spin-backoff optimizations with Run 10B `fb_dirty=1` row-wise dirty-skip framebuffer flushing (active on degas `bl_backend=soft`) and RO DVFSRC telemetry.
+- **Wi-Fi data plane (`en0`):** Phase 1 (`mtk_wifi=1`) and Phase 2 WFSYS bring-up (`mtk_wifi=2`/`3`) are implemented and verified across 21 host ASan/UBSan suites; 802.11 management/data rings and Darwin `en0` interface binding remain for Phase 3.
 
 ---
 
@@ -68,7 +69,7 @@ hakios-degas/
 │   ├── bsd/dev/board/                     # MT6897 kernel drivers (Mali CSF/MMU/Sched, ConnInfra, UFS, FT3683, CPUFreq, PMIF, Buttons)
 │   ├── iokit/Kernel/                      # BoardPanthor IOKit user client & Panthor UAPI headers
 │   ├── host-tests/                        # Host ASan/UBSan test suites (mtk_conninfra, mtu3_adb, EROFS/Ext4, GPT fwpack)
-│   └── qemu-proof/                        # 36-gate automated QEMU verification harness
+│   └── qemu-proof/                        # 37-gate automated QEMU verification harness
 ├── uefi/
 │   └── loader/                            # degas_xnu_loader.c, handoff.S, v080/fs (EROFS/Ext4/GPT), v080/usb (MTU3 ADB)
 ├── bootimg/                               # degas_boot_stub.S, assemble_degas_hakios.py, pack_degas_v4.py, Stage 0 probe
@@ -112,7 +113,7 @@ python3 tools/mk_mali_csffw.py /path/to/mali_csffw.bin xnu/bsd/dev/board/mtk_mal
 # Python static platform & verification tests (100 tests)
 python3 -B -m unittest discover -s tests -v
 
-# MT6897 Connsys / MT6637 Phase 1 driver test suite (13 suites, ASan + UBSan)
+# MT6897 Connsys / MT6637 Phase 1 + Phase 2 WFSYS driver test suite (21 suites, ASan + UBSan)
 cc -O2 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
    -I xnu/bsd/dev/board \
    xnu/host-tests/test_mtk_conninfra.c \
